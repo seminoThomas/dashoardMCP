@@ -29,6 +29,8 @@ export type ChatDeps = {
   tools: ToolService<ChatResume>;
   maxIterations?: number;
   maxToolResultChars?: number;
+  // Se aborta cuando el cliente se desconecta: el turno termina sin más tools ni turnos del modelo.
+  signal?: AbortSignal;
 };
 
 export function newChat(model: string, history: { role: "user" | "assistant"; content: string }[]): ChatState {
@@ -92,7 +94,9 @@ export async function* runChat(deps: ChatDeps, state: ChatState): AsyncGenerator
     const toolDefs = catalog.map(toToolDef);
 
     while (true) {
+      if (deps.signal?.aborted) return;
       while (state.queue.length > 0) {
+        if (deps.signal?.aborted) return;
         const call = state.queue.shift()!;
         yield { type: "tool_call", id: call.id, name: call.name, args: call.arguments };
         const outcome = await executeCall(deps, state, call);
@@ -112,7 +116,8 @@ export async function* runChat(deps: ChatDeps, state: ChatState): AsyncGenerator
 
       let content = "";
       const calls: ToolCall[] = [];
-      for await (const ev of deps.llm.streamTurn({ model: state.model, messages: state.messages, tools: toolDefs })) {
+      if (deps.signal?.aborted) return;
+      for await (const ev of deps.llm.streamTurn({ model: state.model, messages: state.messages, tools: toolDefs, signal: deps.signal })) {
         if (ev.type === "text") {
           content += ev.delta;
           yield { type: "text", delta: ev.delta };

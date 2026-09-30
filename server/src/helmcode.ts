@@ -98,19 +98,24 @@ export function buildClientOptions(opts: { apiKey: string; baseUrl: string; time
   };
 }
 
-export function createHelmcodeClient(opts: { apiKey: string; baseUrl: string; timeoutMs?: number }): LlmClient {
+export const DEFAULT_MAX_TOKENS = 4096;
+
+/** Request de chat.completions: siempre con tope de max_tokens para acotar una generación descontrolada. */
+export function buildChatParams(input: { model: string; messages: ChatMessage[]; tools: LlmToolDef[]; maxTokens?: number }) {
+  return {
+    model: input.model,
+    messages: toOpenAiMessages(input.messages),
+    max_tokens: input.maxTokens ?? DEFAULT_MAX_TOKENS,
+    stream: true as const,
+    ...(input.tools.length > 0 ? { tools: input.tools, tool_choice: "auto" as const } : {}),
+  };
+}
+
+export function createHelmcodeClient(opts: { apiKey: string; baseUrl: string; timeoutMs?: number; maxTokens?: number }): LlmClient {
   const client = new OpenAI(buildClientOptions(opts));
   return {
     async *streamTurn({ model, messages, tools, signal }) {
-      const stream = await client.chat.completions.create(
-        {
-          model,
-          messages: toOpenAiMessages(messages),
-          ...(tools.length > 0 ? { tools, tool_choice: "auto" as const } : {}),
-          stream: true,
-        },
-        { signal },
-      );
+      const stream = await client.chat.completions.create(buildChatParams({ model, messages, tools, maxTokens: opts.maxTokens }), { signal });
       const acc = createToolCallAccumulator();
       for await (const chunk of stream) {
         const delta = chunk.choices[0]?.delta;

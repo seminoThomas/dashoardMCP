@@ -1,6 +1,51 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildClientOptions, createToolCallAccumulator, isChatModel, toOpenAiMessages, toToolDef } from "./helmcode.js";
+import {
+  buildChatParams,
+  buildClientOptions,
+  createToolCallAccumulator,
+  DEFAULT_MAX_TOKENS,
+  isChatModel,
+  toOpenAiMessages,
+  toToolDef,
+  type LlmToolDef,
+} from "./helmcode.js";
+
+const aTool: LlmToolDef = { type: "function", function: { name: "t", description: "d", parameters: { type: "object", properties: {} } } };
+
+test("buildChatParams usa max_tokens 4096 por defecto y stream true", () => {
+  assert.equal(DEFAULT_MAX_TOKENS, 4096);
+  const p = buildChatParams({ model: "m", messages: [{ role: "user", content: "hola" }], tools: [] });
+  assert.equal(p.max_tokens, 4096);
+  assert.equal(p.stream, true);
+  assert.equal(p.model, "m");
+});
+
+test("buildChatParams respeta un maxTokens custom", () => {
+  assert.equal(buildChatParams({ model: "m", messages: [], tools: [], maxTokens: 123 }).max_tokens, 123);
+});
+
+test("buildChatParams omite tools/tool_choice sin tools y los incluye con tools", () => {
+  const without = buildChatParams({ model: "m", messages: [], tools: [] });
+  assert.ok(!("tools" in without));
+  assert.ok(!("tool_choice" in without));
+  const withTools = buildChatParams({ model: "m", messages: [], tools: [aTool] });
+  assert.deepEqual(withTools.tools, [aTool]);
+  assert.equal(withTools.tool_choice, "auto");
+});
+
+test("buildChatParams convierte los mensajes al formato OpenAI", () => {
+  const p = buildChatParams({
+    model: "m",
+    messages: [{ role: "assistant", content: null, tool_calls: [{ id: "c1", name: "t", arguments: "{}" }] }],
+    tools: [],
+  });
+  assert.deepEqual(p.messages[0], {
+    role: "assistant",
+    content: null,
+    tool_calls: [{ id: "c1", type: "function", function: { name: "t", arguments: "{}" } }],
+  });
+});
 
 test("buildClientOptions fija timeout de 120 s y un solo reintento por defecto", () => {
   assert.deepEqual(buildClientOptions({ apiKey: "k", baseUrl: "http://h/v1" }), {

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ApprovalStore } from "./approvals.js";
 import type { ChatMessage } from "./chatTypes.js";
-import { newChat, resumeChat, runChat, truncateForModel, type ChatEvent, type ChatResume } from "./chatLoop.js";
+import { newChat, resumeChat, runChat, truncateForModel, type ChatDeps, type ChatEvent, type ChatResume } from "./chatLoop.js";
 import type { LlmClient, LlmEvent } from "./helmcode.js";
 import type { McpGateway } from "./mcpGateway.js";
 import { ToolService } from "./toolService.js";
@@ -21,13 +21,19 @@ type Script = LlmEvent[][];
 
 function setup(script: Script, gatewayResult: () => ToolResult = () => ({ ok: true, data: { n: 1 } })) {
   const llmCalls: ChatMessage[][] = [];
+  const signals: (AbortSignal | undefined)[] = [];
   let turn = 0;
+  let afterFirstEvent: (() => void) | undefined;
   const llm: LlmClient = {
-    async *streamTurn({ messages }) {
+    async *streamTurn({ messages, signal }) {
       llmCalls.push(structuredClone(messages));
+      signals.push(signal);
       const events = script[turn] ?? [{ type: "text", delta: "fin" }];
       turn += 1;
-      for (const e of events) yield e;
+      for (const e of events) {
+        yield e;
+        afterFirstEvent?.();
+      }
     },
     async listModels() {
       return [];
@@ -45,7 +51,15 @@ function setup(script: Script, gatewayResult: () => ToolResult = () => ({ ok: tr
   };
   const approvals = new ApprovalStore<ChatResume>();
   const tools = new ToolService<ChatResume>({ gateway, approvals });
-  return { deps: { llm, tools, maxIterations: 8 }, llmCalls, gatewayCalls };
+  return {
+    deps: { llm, tools, maxIterations: 8 } as ChatDeps,
+    llmCalls,
+    gatewayCalls,
+    signals,
+    onFirstEvent: (fn: () => void) => {
+      afterFirstEvent = fn;
+    },
+  };
 }
 
 async function collect(gen: AsyncGenerator<ChatEvent>): Promise<ChatEvent[]> {
@@ -211,6 +225,35 @@ test("una aprobación de una tool que ya no está en el catálogo es un error y 
   assert.deepEqual(types(resumed), ["error"]);
   assert.match((resumed[0] as Extract<ChatEvent, { type: "error" }>).message, /ya no existe/);
   assert.equal(gatewayCalls.length, 0);
+});
+
+test("la signal de deps llega a streamTurn", async () => {
+  const { deps, signals } = setup([[text("hola")]]);
+  const ac = new AbortController();
+  await collect(runChat({ ...deps, signal: ac.signal }, newChat("qwen3.6", [{ role: "user", content: "x" }])));
+  assert.equal(signals[0], ac.signal);
+});
+
+test("una signal ya abortada no produce eventos ni llama al LLM ni al gateway", async () => {
+  const { deps, llmCalls, gatewayCalls } = setup([[call("c1", "obs__metrics_funnel")]]);
+  const ac = new AbortController();
+  ac.abort();
+  const events = await collect(runChat({ ...deps, signal: ac.signal }, newChat("qwen3.6", [{ role: "user", content: "x" }])));
+  assert.deepEqual(events, []);
+  assert.equal(llmCalls.length, 0);
+  assert.equal(gatewayCalls.length, 0);
+});
+
+test("abortar durante el primer turno del modelo corta antes de ejecutar la tool y no emite done ni error", async () => {
+  const { deps, llmCalls, gatewayCalls, onFirstEvent } = setup([[call("c1", "obs__metrics_funnel")], [text("no debería llegar")]]);
+  const ac = new AbortController();
+  onFirstEvent(() => ac.abort());
+  const events = await collect(runChat({ ...deps, signal: ac.signal }, newChat("qwen3.6", [{ role: "user", content: "x" }])));
+  assert.equal(gatewayCalls.length, 0);
+  assert.equal(llmCalls.length, 1);
+  assert.ok(!types(events).includes("done"));
+  assert.ok(!types(events).includes("error"));
+  assert.ok(!types(events).includes("tool_result"));
 });
 
 test("argumentos vacíos se guardan como '{}' en el mensaje del asistente, pero el evento conserva el string crudo", async () => {

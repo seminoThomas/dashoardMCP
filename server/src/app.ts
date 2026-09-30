@@ -111,13 +111,13 @@ export function createApp(deps: AppDeps): Hono {
     const body = chatBody.safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: "invalid_body" }, 400);
     const state = newChat(body.data.model ?? deps.defaultModel, body.data.messages);
-    return sse(c, runChat(chatDeps, state));
+    return sse(c, runChat({ ...chatDeps, signal: c.req.raw.signal }, state));
   });
 
   app.post("/api/chat/approvals/:id", async (c) => {
     const body = decisionBody.safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: "invalid_body" }, 400);
-    return sse(c, resumeChat(chatDeps, c.req.param("id"), body.data.decision, body.data.argsHash));
+    return sse(c, resumeChat({ ...chatDeps, signal: c.req.raw.signal }, c.req.param("id"), body.data.decision, body.data.argsHash));
   });
 
   return app;
