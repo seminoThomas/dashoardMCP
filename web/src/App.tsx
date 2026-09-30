@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { api, ApiError, getToken, setToken } from "./lib/api";
 import type { Catalog } from "./lib/types";
 import { CatalogView } from "./views/CatalogView";
@@ -87,9 +88,15 @@ export function App() {
       {catalog?.stale && <div className="banner">Catálogo desactualizado: el MCP no respondió, se muestra el último conocido.</div>}
       <main>
         {!catalog && tab !== "chat" && <p className="muted">Cargando catálogo…</p>}
-        <div hidden={tab !== "catalog"}>{visited.has("catalog") && catalog && <CatalogView catalog={catalog} />}</div>
-        <div hidden={tab !== "data"}>{visited.has("data") && catalog && <DataView catalog={catalog} />}</div>
-        <div hidden={tab !== "chat"}>{visited.has("chat") && <ChatView />}</div>
+        <div hidden={tab !== "catalog"}>
+          <ErrorBoundary name="Catálogo">{visited.has("catalog") && catalog && <CatalogView catalog={catalog} />}</ErrorBoundary>
+        </div>
+        <div hidden={tab !== "data"}>
+          <ErrorBoundary name="Datos">{visited.has("data") && catalog && <DataView catalog={catalog} />}</ErrorBoundary>
+        </div>
+        <div hidden={tab !== "chat"}>
+          <ErrorBoundary name="Chat IA">{visited.has("chat") && <ChatView />}</ErrorBoundary>
+        </div>
       </main>
     </>
   );

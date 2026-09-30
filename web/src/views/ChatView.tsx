@@ -29,7 +29,10 @@ export function ChatView() {
       .catch(() => setItems((it) => [...it, { kind: "error", text: "No se pudo cargar la lista de modelos de HelmCode." }]));
   }, []);
 
-  useEffect(() => endRef.current?.scrollIntoView({ behavior: "smooth" }), [items]);
+  // Llaves a propósito: Chrome devuelve una Promise en scrollIntoView y React la tomaría como cleanup.
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [items]);
 
   const onEvent = useCallback((ev: ChatEvent) => {
     setItems((prev) => {
