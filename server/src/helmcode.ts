@@ -82,8 +82,24 @@ export function isChatModel(id: string): boolean {
   return !NON_CHAT.test(id);
 }
 
-export function createHelmcodeClient(opts: { apiKey: string; baseUrl: string }): LlmClient {
-  const client = new OpenAI({ apiKey: opts.apiKey, baseURL: opts.baseUrl });
+export const DEFAULT_TIMEOUT_MS = 120_000;
+
+/**
+ * Opciones del cliente OpenAI. El timeout cubre la espera de los headers de la respuesta
+ * (el stream en sí no se corta una vez iniciado). maxRetries en 1 evita reintentos
+ * silenciosos largos que dejarían el chat colgado.
+ */
+export function buildClientOptions(opts: { apiKey: string; baseUrl: string; timeoutMs?: number }) {
+  return {
+    apiKey: opts.apiKey,
+    baseURL: opts.baseUrl,
+    timeout: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    maxRetries: 1,
+  };
+}
+
+export function createHelmcodeClient(opts: { apiKey: string; baseUrl: string; timeoutMs?: number }): LlmClient {
+  const client = new OpenAI(buildClientOptions(opts));
   return {
     async *streamTurn({ model, messages, tools, signal }) {
       const stream = await client.chat.completions.create(

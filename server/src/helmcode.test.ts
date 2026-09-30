@@ -1,6 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createToolCallAccumulator, isChatModel, toOpenAiMessages, toToolDef } from "./helmcode.js";
+import { buildClientOptions, createToolCallAccumulator, isChatModel, toOpenAiMessages, toToolDef } from "./helmcode.js";
+
+test("buildClientOptions fija timeout de 120 s y un solo reintento por defecto", () => {
+  assert.deepEqual(buildClientOptions({ apiKey: "k", baseUrl: "http://h/v1" }), {
+    apiKey: "k",
+    baseURL: "http://h/v1",
+    timeout: 120000,
+    maxRetries: 1,
+  });
+});
+
+test("buildClientOptions respeta timeoutMs cuando se pasa", () => {
+  const o = buildClientOptions({ apiKey: "k", baseUrl: "http://h/v1", timeoutMs: 5000 });
+  assert.equal(o.timeout, 5000);
+  assert.equal(o.apiKey, "k");
+  assert.equal(o.baseURL, "http://h/v1");
+});
 
 test("toToolDef quita $schema y garantiza un objeto de parámetros", () => {
   const def = toToolDef({
