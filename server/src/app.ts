@@ -4,6 +4,7 @@ import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { newChat, resumeChat, runChat, type ChatDeps, type ChatEvent, type ChatResume } from "./chatLoop.js";
 import type { LlmClient } from "./helmcode.js";
+import { redactSecrets } from "./redact.js";
 import type { ToolService } from "./toolService.js";
 
 type AppDeps = {
@@ -12,6 +13,8 @@ type AppDeps = {
   tools: ToolService<ChatResume>;
   llm: LlmClient;
   maxIterations?: number;
+  // Secretos configurados que nunca deben viajar al navegador.
+  secrets?: string[];
 };
 
 const callBody = z.object({ args: z.record(z.unknown()).default({}) });
@@ -31,10 +34,10 @@ function safeEqual(a: string, b: string): boolean {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
-
 export function createApp(deps: AppDeps): Hono {
   const app = new Hono();
+  const errorMessage = (err: unknown) => redactSecrets(err instanceof Error ? err.message : String(err), deps.secrets);
+  const writeEvent = (ev: ChatEvent) => redactSecrets(JSON.stringify(ev), deps.secrets);
   const chatDeps: ChatDeps = { llm: deps.llm, tools: deps.tools, maxIterations: deps.maxIterations };
 
   app.get("/api/health", (c) => c.json({ ok: true }));
@@ -94,10 +97,10 @@ export function createApp(deps: AppDeps): Hono {
   const sse = (c: Context, events: AsyncGenerator<ChatEvent>) =>
     streamSSE(c, async (stream) => {
       try {
-        for await (const ev of events) await stream.writeSSE({ event: ev.type, data: JSON.stringify(ev) });
+        for await (const ev of events) await stream.writeSSE({ event: ev.type, data: writeEvent(ev) });
       } catch (err) {
         const ev: ChatEvent = { type: "error", message: errorMessage(err) };
-        await stream.writeSSE({ event: ev.type, data: JSON.stringify(ev) });
+        await stream.writeSSE({ event: ev.type, data: writeEvent(ev) });
       }
     });
 

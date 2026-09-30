@@ -18,7 +18,7 @@ const tool = (name: string, readOnly: boolean): ToolInfo => ({
   async: false,
 });
 
-function setup() {
+function setup(over: { gateway?: Partial<McpGateway>; llm?: Partial<LlmClient>; secrets?: string[] } = {}) {
   const gatewayCalls: string[] = [];
   const gateway: McpGateway = {
     async listTools() {
@@ -28,6 +28,7 @@ function setup() {
       gatewayCalls.push(name);
       return { ok: true, data: { name } };
     },
+    ...over.gateway,
   };
   const tools = new ToolService<ChatResume>({ gateway, approvals: new ApprovalStore<ChatResume>() });
   const llm: LlmClient = {
@@ -37,8 +38,9 @@ function setup() {
     async listModels() {
       return ["qwen3.6", "deepseek-v4-flash"];
     },
+    ...over.llm,
   };
-  const app = createApp({ token: TOKEN, defaultModel: "qwen3.6", tools, llm });
+  const app = createApp({ token: TOKEN, defaultModel: "qwen3.6", tools, llm, secrets: over.secrets });
   return { app, gatewayCalls };
 }
 
@@ -142,4 +144,49 @@ test("/api/chat/approvals con un id inexistente emite un evento error", async ()
   const res = await post(app, "/api/chat/approvals/no-existe", { decision: "approve", argsHash: "x" });
   assert.equal(res.status, 200);
   assert.match(await res.text(), /event: error/);
+});
+
+test("GET /api/models redacta la key parcial del error upstream", async () => {
+  const { app } = setup({
+    llm: {
+      async listModels() {
+        throw new Error("Incorrect API key provided: sk-abcd…wxyz");
+      },
+    },
+  });
+  const res = await app.request("/api/models", { headers: auth });
+  assert.equal(res.status, 502);
+  const body = await res.text();
+  assert.ok(!body.includes("sk-abcd"));
+  assert.ok(body.includes("[redacted]"));
+});
+
+test("GET /api/tools redacta tokens Bearer del error upstream", async () => {
+  const { app } = setup({
+    gateway: {
+      async listTools() {
+        throw new Error("401 con Bearer abc.def-123 rechazado");
+      },
+    },
+  });
+  const res = await app.request("/api/tools", { headers: auth });
+  assert.equal(res.status, 502);
+  assert.ok(!(await res.text()).includes("abc.def-123"));
+});
+
+test("/api/chat redacta los secretos configurados en los eventos SSE de error", async () => {
+  const secret = "s3cr3t-value-xyz";
+  const { app } = setup({
+    secrets: [secret],
+    llm: {
+      // eslint-disable-next-line require-yield
+      async *streamTurn() {
+        throw new Error(`fallo con ${secret}`);
+      },
+    },
+  });
+  const res = await post(app, "/api/chat", { messages: [{ role: "user", content: "hola" }] });
+  const body = await res.text();
+  assert.match(body, /event: error/);
+  assert.ok(!body.includes(secret));
 });

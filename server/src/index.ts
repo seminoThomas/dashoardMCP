@@ -15,7 +15,13 @@ const tools = new ToolService<ChatResume>({
   approvals: new ApprovalStore<ChatResume>(),
 });
 const llm = createHelmcodeClient({ apiKey: config.helmcodeApiKey, baseUrl: config.helmcodeBaseUrl });
-const app = createApp({ token: config.dashboardToken, defaultModel: config.defaultModel, tools, llm });
+const app = createApp({
+  token: config.dashboardToken,
+  defaultModel: config.defaultModel,
+  tools,
+  llm,
+  secrets: [config.mcpKey, config.helmcodeApiKey, config.dashboardToken],
+});
 
 serve({ fetch: app.fetch, hostname: config.host, port: config.port }, (info) => {
   // Nunca se loguean keys ni el token.
