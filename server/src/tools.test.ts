@@ -1,0 +1,64 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { parseToolResult, toToolInfo } from "./tools.js";
+
+test("toToolInfo: dominio, readOnly y async salen de nombre, annotations y descripción", () => {
+  const info = toToolInfo({
+    name: "faq__faq_documents_upsert",
+    description: "Sube un doc.\n\n⚠️ Operación asíncrona: si la respuesta trae \"job_id\"...",
+    inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: false },
+  });
+  assert.equal(info.domain, "faq");
+  assert.equal(info.readOnly, false);
+  assert.equal(info.async, true);
+});
+
+test("toToolInfo: sin annotations la tool cuenta como escritura", () => {
+  const info = toToolInfo({ name: "crm__contacts_by_email", description: "x" });
+  assert.equal(info.readOnly, false);
+  assert.deepEqual(info.inputSchema, { type: "object", properties: {} });
+});
+
+test("toToolInfo: readOnlyHint=true es lectura y no async", () => {
+  const info = toToolInfo({
+    name: "obs__metrics_funnel",
+    description: "Embudo",
+    annotations: { readOnlyHint: true },
+  });
+  assert.equal(info.readOnly, true);
+  assert.equal(info.async, false);
+});
+
+test("toToolInfo: nombre sin separador cae al dominio 'otros'", () => {
+  assert.equal(toToolInfo({ name: "suelta" }).domain, "otros");
+});
+
+test("parseToolResult: parsea el JSON que envía el MCP", () => {
+  const r = parseToolResult({
+    content: [{ type: "text", text: JSON.stringify({ ok: true, data: { n: 1 }, trace_id: "t1", took_ms: 12 }) }],
+  });
+  assert.deepEqual(r, { ok: true, data: { n: 1 }, trace_id: "t1", took_ms: 12 });
+});
+
+test("parseToolResult: conserva job_id de las ops async", () => {
+  const r = parseToolResult({ content: [{ type: "text", text: JSON.stringify({ ok: true, job_id: "j1", data: {} }) }] });
+  assert.equal(r.job_id, "j1");
+});
+
+test("parseToolResult: texto que no es JSON es un error, no una excepción", () => {
+  const r = parseToolResult({ content: [{ type: "text", text: "boom" }], isError: true });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "boom");
+});
+
+test("parseToolResult: isError fuerza ok=false aunque el JSON no traiga ok", () => {
+  const r = parseToolResult({ content: [{ type: "text", text: JSON.stringify({ error: "x" }) }], isError: true });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "x");
+});
+
+test("parseToolResult: respuesta vacía es error", () => {
+  assert.equal(parseToolResult({}).ok, false);
+  assert.equal(parseToolResult({ content: [] }).ok, false);
+});
