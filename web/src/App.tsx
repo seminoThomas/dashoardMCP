@@ -30,6 +30,11 @@ function TokenGate({ onSubmit }: { onSubmit: (token: string) => void }) {
 export function App() {
   const [token, setTokenState] = useState(getToken());
   const [tab, setTab] = useState<Tab>("catalog");
+  const [visited, setVisited] = useState<Set<Tab>>(() => new Set<Tab>(["catalog"]));
+  const selectTab = (id: Tab) => {
+    setTab(id);
+    setVisited((prev) => new Set(prev).add(id));
+  };
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -68,7 +73,7 @@ export function App() {
         <h1>Anepsa MCP</h1>
         <nav className="tabs" role="tablist">
           {TABS.map(([id, label]) => (
-            <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
+            <button key={id} role="tab" aria-selected={tab === id} onClick={() => selectTab(id)}>
               {label}
             </button>
           ))}
@@ -79,7 +84,10 @@ export function App() {
       {error && <div className="banner bad">MCP no disponible: {error}</div>}
       {catalog?.stale && <div className="banner">Catálogo desactualizado: el MCP no respondió, se muestra el último conocido.</div>}
       <main>
-        {tab === "chat" ? <ChatView /> : catalog ? tab === "catalog" ? <CatalogView catalog={catalog} /> : <DataView catalog={catalog} /> : <p className="muted">Cargando catálogo…</p>}
+        {!catalog && tab !== "chat" && <p className="muted">Cargando catálogo…</p>}
+        <div hidden={tab !== "catalog"}>{visited.has("catalog") && catalog && <CatalogView catalog={catalog} />}</div>
+        <div hidden={tab !== "data"}>{visited.has("data") && catalog && <DataView catalog={catalog} />}</div>
+        <div hidden={tab !== "chat"}>{visited.has("chat") && <ChatView />}</div>
       </main>
     </>
   );
