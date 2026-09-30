@@ -129,6 +129,17 @@ test("/api/chat rechaza roles system/tool enviados por el cliente (400)", async 
   }
 });
 
+test("/api/chat con historial fuera de límites responde 400 con un mensaje legible", async () => {
+  const { app } = setup();
+  const expected = "Historial demasiado largo o mensaje inválido: recortá la conversación.";
+  const tooMany = await post(app, "/api/chat", { messages: Array.from({ length: 101 }, () => ({ role: "user", content: "x" })) });
+  assert.equal(tooMany.status, 400);
+  assert.equal(((await tooMany.json()) as { message: string }).message, expected);
+  const tooLong = await post(app, "/api/chat", { messages: [{ role: "user", content: "x".repeat(20_001) }] });
+  assert.equal(tooLong.status, 400);
+  assert.equal(((await tooLong.json()) as { message: string }).message, expected);
+});
+
 test("/api/chat transmite eventos SSE", async () => {
   const { app } = setup();
   const res = await post(app, "/api/chat", { messages: [{ role: "user", content: "hola" }] });

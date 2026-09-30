@@ -109,7 +109,9 @@ export function createApp(deps: AppDeps): Hono {
 
   app.post("/api/chat", async (c) => {
     const body = chatBody.safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: "invalid_body" }, 400);
+    if (!body.success) {
+      return c.json({ error: "invalid_body", message: "Historial demasiado largo o mensaje inválido: recortá la conversación." }, 400);
+    }
     const state = newChat(body.data.model ?? deps.defaultModel, body.data.messages);
     return sse(c, runChat({ ...chatDeps, signal: c.req.raw.signal }, state));
   });

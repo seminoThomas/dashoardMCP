@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { JsonView } from "../components/JsonView";
 import { api, streamSse } from "../lib/api";
+import { trimHistory } from "../lib/history";
 import type { ChatEvent, PublicApproval } from "../lib/types";
 
 type Item =
@@ -84,9 +85,11 @@ export function ChatView() {
   const send = async () => {
     const text = input.trim();
     if (!text || busy) return;
-    const history = [...items, { kind: "user" as const, text }]
-      .filter((i): i is { kind: "user" | "assistant"; text: string } => i.kind === "user" || i.kind === "assistant")
-      .map((i) => ({ role: i.kind, content: i.text }));
+    const history = trimHistory(
+      [...items, { kind: "user" as const, text }]
+        .filter((i): i is { kind: "user" | "assistant"; text: string } => i.kind === "user" || i.kind === "assistant")
+        .map((i) => ({ role: i.kind, content: i.text })),
+    );
     setItems((it) => [...it, { kind: "user", text }]);
     setInput("");
     await run("/api/chat", { model: model || undefined, messages: history });
