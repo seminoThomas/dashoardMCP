@@ -141,3 +141,22 @@ test("deny descarta la aprobación sin ejecutar", async () => {
   assert.equal(calls.length, 0);
   assert.equal(service.deny(a.approval.id, "playground"), null);
 });
+
+test("call: falla cerrado si el catálogo está stale, incluso para readOnly", async () => {
+  const fail = { v: false };
+  const { service, clock, calls } = setup({ failList: fail });
+  await service.getCatalog();
+  fail.v = true;
+  clock.t += 1500;
+  const r = await service.call("obs__metrics_funnel", {});
+  assert.equal(r.status, "approval_required");
+  assert.equal(calls.length, 0);
+});
+
+test("claimAndRun rechaza si la tool no está en el catálogo sin consumir la aprobación", async () => {
+  const { service, calls } = setup();
+  const a = service.requestApproval("algo__inventado", {});
+  const result = await service.claimAndRun(a.id, a.argsHash, "playground");
+  assert.deepEqual(result, { status: "rejected", reason: "unknown_tool" });
+  assert.equal(calls.length, 0);
+});

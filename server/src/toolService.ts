@@ -12,7 +12,7 @@ export type GuardedCall =
 
 export type RunApproved<C> =
   | { status: "executed"; approval: PendingApproval<C>; result: ToolResult }
-  | { status: "rejected"; reason: "not_found" | "expired" | "hash_mismatch" | "wrong_scope" };
+  | { status: "rejected"; reason: "not_found" | "expired" | "hash_mismatch" | "wrong_scope" | "unknown_tool" };
 
 type Deps<C> = {
   gateway: McpGateway;
@@ -56,9 +56,10 @@ export class ToolService<C = unknown> {
   }
 
   async call(name: string, args: Args): Promise<GuardedCall> {
-    const info = await this.find(name);
+    const snapshot = await this.getCatalog();
+    const info = snapshot.tools.find((t) => t.name === name);
     if (!info) return { status: "unknown_tool", error: `Tool desconocida: ${name}` };
-    if (!info.readOnly) return { status: "approval_required", approval: this.requestApproval(name, args) };
+    if (snapshot.stale || !info.readOnly) return { status: "approval_required", approval: this.requestApproval(name, args) };
     return { status: "ok", result: await this.deps.gateway.callTool(name, args) };
   }
 
@@ -69,6 +70,10 @@ export class ToolService<C = unknown> {
   async claimAndRun(id: string, argsHash: string, scope: Scope): Promise<RunApproved<C>> {
     const pending = this.deps.approvals.peek(id);
     if (pending && this.scopeOf(pending) !== scope) return { status: "rejected", reason: "wrong_scope" };
+    if (pending) {
+      const toolInfo = await this.find(pending.tool);
+      if (!toolInfo) return { status: "rejected", reason: "unknown_tool" };
+    }
     const claim = this.deps.approvals.claim(id, argsHash);
     if (!claim.ok) return { status: "rejected", reason: claim.reason };
     const result = await this.deps.gateway.callTool(claim.approval.tool, claim.approval.args);
