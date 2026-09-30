@@ -1,0 +1,86 @@
+import { useCallback, useEffect, useState } from "react";
+import { api, ApiError, getToken, setToken } from "./lib/api";
+import type { Catalog } from "./lib/types";
+import { CatalogView } from "./views/CatalogView";
+import { ChatView } from "./views/ChatView";
+import { DataView } from "./views/DataView";
+
+type Tab = "catalog" | "data" | "chat";
+const TABS: [Tab, string][] = [
+  ["catalog", "Catálogo"],
+  ["data", "Datos"],
+  ["chat", "Chat IA"],
+];
+
+function TokenGate({ onSubmit }: { onSubmit: (token: string) => void }) {
+  const [value, setValue] = useState("");
+  return (
+    <form className="panel gate" onSubmit={(e) => (e.preventDefault(), value.trim() && onSubmit(value.trim()))}>
+      <h2 style={{ marginTop: 0 }}>Anepsa MCP · Dashboard</h2>
+      <p className="muted">Pegá el DASHBOARD_TOKEN de tu .env.</p>
+      <div className="field">
+        <label htmlFor="token">Token</label>
+        <input id="token" type="password" value={value} onChange={(e) => setValue(e.target.value)} autoFocus />
+      </div>
+      <button className="btn">Entrar</button>
+    </form>
+  );
+}
+
+export function App() {
+  const [token, setTokenState] = useState(getToken());
+  const [tab, setTab] = useState<Tab>("catalog");
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setCatalog(await api<Catalog>("/api/tools"));
+      setError(null);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setToken("");
+        setTokenState("");
+        return;
+      }
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (token) void load();
+  }, [token, load]);
+
+  if (!token) {
+    return (
+      <TokenGate
+        onSubmit={(t) => {
+          setToken(t);
+          setTokenState(t);
+        }}
+      />
+    );
+  }
+
+  return (
+    <>
+      <header className="top">
+        <h1>Anepsa MCP</h1>
+        <nav className="tabs" role="tablist">
+          {TABS.map(([id, label]) => (
+            <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
+              {label}
+            </button>
+          ))}
+        </nav>
+        <span className="spacer" />
+        <span className="muted">{catalog ? `${catalog.tools.length} tools` : "cargando…"}</span>
+      </header>
+      {error && <div className="banner bad">MCP no disponible: {error}</div>}
+      {catalog?.stale && <div className="banner">Catálogo desactualizado: el MCP no respondió, se muestra el último conocido.</div>}
+      <main>
+        {tab === "chat" ? <ChatView /> : catalog ? tab === "catalog" ? <CatalogView catalog={catalog} /> : <DataView catalog={catalog} /> : <p className="muted">Cargando catálogo…</p>}
+      </main>
+    </>
+  );
+}
