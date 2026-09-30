@@ -48,7 +48,9 @@ export function App() {
         setTokenState("");
         return;
       }
-      setError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      const fromMcp = err instanceof ApiError && typeof err.body === "object" && err.body !== null && (err.body as { error?: unknown }).error === "mcp_unavailable";
+      setError(fromMcp ? `MCP no disponible: ${msg}` : `No se pudo cargar el catálogo desde la API del dashboard: ${msg}`);
     }
   }, []);
 
@@ -81,7 +83,7 @@ export function App() {
         <span className="spacer" />
         <span className="muted">{catalog ? `${catalog.tools.length} tools` : "cargando…"}</span>
       </header>
-      {error && <div className="banner bad">MCP no disponible: {error}</div>}
+      {error && <div className="banner bad">{error}</div>}
       {catalog?.stale && <div className="banner">Catálogo desactualizado: el MCP no respondió, se muestra el último conocido.</div>}
       <main>
         {!catalog && tab !== "chat" && <p className="muted">Cargando catálogo…</p>}
