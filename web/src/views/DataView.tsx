@@ -1,5 +1,97 @@
-import type { Catalog } from "../lib/types";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { GenericData } from "../components/GenericData";
+import { api } from "../lib/api";
+import type { Catalog, ToolResult } from "../lib/types";
+import { WIDGETS, buildWidgetArgs, lastDays, type Widget } from "../lib/widgets";
 
-export function DataView(_props: { catalog: Catalog }) {
-  return <p className="muted">Datos: se implementa en la Task 12.</p>;
+type CallResponse = { status: "ok"; result: ToolResult } | { status: string };
+type State = { phase: "idle" | "loading" | "ok" | "error"; result?: ToolResult; message?: string };
+
+function WidgetCard({ widget, catalog, days }: { widget: Widget; catalog: Catalog; days: number }) {
+  const info = catalog.tools.find((t) => t.name === widget.tool);
+  const [extra, setExtra] = useState<Record<string, string>>({});
+  const [state, setState] = useState<State>({ phase: "idle" });
+  const missingInput = (widget.inputs ?? []).some((k) => !(extra[k] ?? "").trim());
+
+  const load = useCallback(async () => {
+    if (!info || !info.readOnly || missingInput) return;
+    setState({ phase: "loading" });
+    try {
+      const args = buildWidgetArgs(info.inputSchema, lastDays(days), extra);
+      const res = await api<CallResponse>(`/api/tools/${widget.tool}/call`, { method: "POST", body: { args } });
+      if (res.status !== "ok") throw new Error("La tool no devolvió un resultado de lectura");
+      const result = (res as { result: ToolResult }).result;
+      setState(result.ok ? { phase: "ok", result } : { phase: "error", result, message: result.error ?? "n8n respondió con error" });
+    } catch (err) {
+      setState({ phase: "error", message: err instanceof Error ? err.message : String(err) });
+    }
+  }, [info, days, extra, missingInput, widget.tool]);
+
+  useEffect(() => {
+    void load();
+    // `extra` se aplica con el botón, no en cada tecla.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [info, days, widget.tool]);
+
+  return (
+    <section className="card widget">
+      <h3>
+        <span>{widget.title}</span>
+        <button className="btn secondary" onClick={() => void load()} disabled={state.phase === "loading" || !info || missingInput}>
+          {state.phase === "loading" ? "…" : "Actualizar"}
+        </button>
+      </h3>
+      {!info && <p className="muted">La tool {widget.tool} no está en el catálogo del MCP.</p>}
+      {info && !info.readOnly && <p className="muted">Bloqueada: la tool no está marcada como solo lectura.</p>}
+      {(widget.inputs ?? []).map((key) => (
+        <div className="field" key={key}>
+          <label htmlFor={`w-${widget.id}-${key}`}>{key} *</label>
+          <input
+            id={`w-${widget.id}-${key}`}
+            value={extra[key] ?? ""}
+            onChange={(e) => setExtra((x) => ({ ...x, [key]: e.target.value }))}
+            onKeyDown={(e) => e.key === "Enter" && void load()}
+          />
+        </div>
+      ))}
+      {missingInput && <p className="muted">Completá el parámetro y pulsá Actualizar.</p>}
+      {state.phase === "loading" && <p className="muted">Cargando…</p>}
+      {state.phase === "error" && (
+        <p style={{ color: "var(--bad)" }}>
+          {state.message}
+          {state.result?.trace_id && <span className="muted"> · trace {state.result.trace_id}</span>}
+        </p>
+      )}
+      {state.phase === "ok" && state.result && (
+        <>
+          <GenericData data={state.result.data} />
+          {state.result.took_ms !== undefined && <div className="muted">{state.result.took_ms} ms</div>}
+        </>
+      )}
+    </section>
+  );
+}
+
+export function DataView({ catalog }: { catalog: Catalog }) {
+  const [days, setDays] = useState(7);
+  const widgets = useMemo(() => WIDGETS, []);
+  return (
+    <>
+      <div className="filters">
+        <label className="muted" htmlFor="range" style={{ alignSelf: "center" }}>
+          Rango
+        </label>
+        <select id="range" value={days} onChange={(e) => setDays(Number(e.target.value))}>
+          <option value={1}>Últimas 24 h</option>
+          <option value={7}>Últimos 7 días</option>
+          <option value={30}>Últimos 30 días</option>
+        </select>
+      </div>
+      <div className="widgets">
+        {widgets.map((w) => (
+          <WidgetCard key={w.id} widget={w} catalog={catalog} days={days} />
+        ))}
+      </div>
+    </>
+  );
 }
