@@ -15,8 +15,11 @@ const isRow = (v: unknown): v is Row => typeof v === "object" && v !== null && !
 
 function shapeOfRows(rows: Row[]): Shape {
   const columns = [...new Set(rows.flatMap((r) => Object.keys(r)))].slice(0, MAX_COLUMNS);
-  const numeric = columns.filter((c) => rows.every((r) => r[c] == null || typeof r[c] === "number"));
-  const textual = columns.filter((c) => rows.every((r) => r[c] == null || typeof r[c] === "string"));
+  // Una columna toda null no sirve ni de etiqueta ni de valor; una etiqueta tolera algún valor malformado
+  // (n8n a veces manda un objeto donde espera un string) que después se muestra como "Sin clasificar".
+  const has = (c: string, type: string) => rows.some((r) => typeof r[c] === type);
+  const numeric = columns.filter((c) => has(c, "number") && rows.every((r) => r[c] == null || typeof r[c] === "number"));
+  const textual = columns.filter((c) => has(c, "string") && !has(c, "number"));
   if (numeric.length > 0 && textual.length > 0 && rows.length <= MAX_BAR_ROWS) {
     const label = textual.find((c) => LABEL_HINTS.includes(c.toLowerCase())) ?? textual[0];
     const value = numeric.find((c) => VALUE_HINTS.includes(c.toLowerCase())) ?? numeric[0];

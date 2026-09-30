@@ -38,6 +38,22 @@ test("objeto con un array de objetos adentro usa ese array", () => {
   assert.ok(s.kind === "bars" || s.kind === "table");
 });
 
+test("una columna toda null no se elige como etiqueta ni como valor", () => {
+  const s = detectShape([
+    { intencion: "SERVICIO", periodo: null, contact_id: null, count: 55 },
+    { intencion: "FAQ", periodo: null, contact_id: null, count: 6 },
+  ]);
+  assert.ok(s.kind === "bars" && s.label === "intencion" && s.value === "count");
+});
+
+test("una etiqueta con algún valor malformado (objeto) sigue siendo la etiqueta", () => {
+  const s = detectShape([
+    { intencion: "SERVICIO", periodo: null, count: 55 },
+    { intencion: { intencion: null }, periodo: null, count: 1 },
+  ]);
+  assert.ok(s.kind === "bars" && s.label === "intencion");
+});
+
 test("objeto plano → pares clave/valor", () => {
   const s = detectShape({ total: 10, tasa: 0.5 });
   assert.ok(s.kind === "kv" && s.entries.length === 2);

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { JsonView } from "../components/JsonView";
 import { api, streamSse } from "../lib/api";
@@ -137,6 +139,15 @@ export function ChatView() {
           ) : (
             <div key={i} className="tool-card muted">
               {item.approval.tool}: {approvalLabel[item.status]}
+            </div>
+          );
+        }
+        if (item.kind === "assistant") {
+          return (
+            <div key={i} className="msg assistant md">
+              <Markdown remarkPlugins={[remarkGfm]} components={{ a: (props) => <a {...props} target="_blank" rel="noopener noreferrer" /> }}>
+                {item.text.trim()}
+              </Markdown>
             </div>
           );
         }

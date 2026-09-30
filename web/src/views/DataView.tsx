@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { GenericData } from "../components/GenericData";
+import { WidgetBody } from "../components/WidgetBody";
 import { api } from "../lib/api";
+import { humanizeKey } from "../lib/format";
 import type { Catalog, ToolResult } from "../lib/types";
+import { toView } from "../lib/widgetViews";
 import { WIDGETS, buildWidgetArgs, lastDays, type Widget } from "../lib/widgets";
 
 type CallResponse = { status: "ok"; result: ToolResult } | { status: string };
-type State = { phase: "idle" | "loading" | "ok" | "error"; result?: ToolResult; message?: string };
+type State = { phase: "idle" | "loading" | "ok" | "error"; result?: ToolResult; message?: string; at?: Date };
 
 function WidgetCard({ widget, catalog, days }: { widget: Widget; catalog: Catalog; days: number }) {
   const info = catalog.tools.find((t) => t.name === widget.tool);
@@ -24,7 +26,7 @@ function WidgetCard({ widget, catalog, days }: { widget: Widget; catalog: Catalo
       if (res.status !== "ok") throw new Error("La tool no devolvió un resultado de lectura");
       const result = (res as { result: ToolResult }).result;
       if (mine !== requestId.current) return;
-      setState(result.ok ? { phase: "ok", result } : { phase: "error", result, message: result.error ?? "n8n respondió con error" });
+      setState(result.ok ? { phase: "ok", result, at: new Date() } : { phase: "error", result, message: result.error ?? "n8n respondió con error" });
     } catch (err) {
       if (mine !== requestId.current) return;
       setState({ phase: "error", message: err instanceof Error ? err.message : String(err) });
@@ -49,7 +51,7 @@ function WidgetCard({ widget, catalog, days }: { widget: Widget; catalog: Catalo
       {info && !info.readOnly && <p className="muted">Bloqueada: la tool no está marcada como solo lectura.</p>}
       {(widget.inputs ?? []).map((key) => (
         <div className="field" key={key}>
-          <label htmlFor={`w-${widget.id}-${key}`}>{key} *</label>
+          <label htmlFor={`w-${widget.id}-${key}`}>{humanizeKey(key)} *</label>
           <input
             id={`w-${widget.id}-${key}`}
             value={extra[key] ?? ""}
@@ -58,18 +60,26 @@ function WidgetCard({ widget, catalog, days }: { widget: Widget; catalog: Catalo
           />
         </div>
       ))}
-      {missingInput && <p className="muted">Completá el parámetro y pulsá Actualizar.</p>}
+      {missingInput && <p className="muted">Completá el dato y pulsá Actualizar.</p>}
       {state.phase === "loading" && <p className="muted">Cargando…</p>}
       {state.phase === "error" && (
-        <p style={{ color: "var(--bad)" }}>
-          {state.message}
-          {state.result?.trace_id && <span className="muted"> · trace {state.result.trace_id}</span>}
-        </p>
+        <div className="widget-error">
+          <p>No se pudieron cargar estos datos. Probá de nuevo con Actualizar.</p>
+          <details>
+            <summary className="muted">Detalle técnico</summary>
+            <p className="muted">
+              {state.message}
+              {state.result?.trace_id && <> · trace {state.result.trace_id}</>}
+            </p>
+          </details>
+        </div>
       )}
       {state.phase === "ok" && state.result && (
         <>
-          <GenericData data={state.result.data} />
-          {state.result.took_ms !== undefined && <div className="muted">{state.result.took_ms} ms</div>}
+          <WidgetBody view={toView(widget.id, state.result.data)} />
+          {state.at && (
+            <div className="updated">Actualizado a las {state.at.toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" })}</div>
+          )}
         </>
       )}
     </section>
