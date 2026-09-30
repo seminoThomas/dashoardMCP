@@ -7,7 +7,7 @@ import type { ChatEvent, PublicApproval } from "../lib/types";
 type Item =
   | { kind: "user" | "assistant" | "error"; text: string }
   | { kind: "tool"; id: string; name: string; args: string; state: "running" | "ok" | "error" | "denied"; result?: unknown }
-  | { kind: "approval"; approval: PublicApproval; status: "pending" | "approved" | "denied" };
+  | { kind: "approval"; approval: PublicApproval; callId: string; status: "pending" | "sending" | "approved" | "denied" | "failed" };
 
 type ModelsResponse = { models: string[]; default: string };
 
@@ -49,10 +49,16 @@ export function ChatView() {
             const t = next[i] as Extract<Item, { kind: "tool" }>;
             next[i] = { ...t, state: ev.denied ? "denied" : ev.ok ? "ok" : "error", result: ev.result };
           }
+          for (let j = 0; j < next.length; j++) {
+            const x = next[j];
+            if (x.kind === "approval" && x.callId === ev.id && x.status === "sending") {
+              next[j] = { ...x, status: ev.denied ? "denied" : "approved" };
+            }
+          }
           break;
         }
         case "approval_required":
-          next.push({ kind: "approval", approval: ev.approval, status: "pending" });
+          next.push({ kind: "approval", approval: ev.approval, callId: ev.callId, status: "pending" });
           break;
         case "error":
           next.push({ kind: "error", text: ev.message });
@@ -87,10 +93,11 @@ export function ChatView() {
   };
 
   const decide = async (approval: PublicApproval, decision: "approve" | "deny") => {
-    setItems((it) =>
-      it.map((x) => (x.kind === "approval" && x.approval.id === approval.id ? { ...x, status: decision === "approve" ? "approved" : "denied" } : x)),
-    );
+    setItems((it) => it.map((x) => (x.kind === "approval" && x.approval.id === approval.id ? { ...x, status: "sending" } : x)));
     await run(`/api/chat/approvals/${approval.id}`, { decision, argsHash: approval.argsHash });
+    setItems((it) =>
+      it.map((x) => (x.kind === "approval" && x.approval.id === approval.id && x.status === "sending" ? { ...x, status: "failed" } : x)),
+    );
   };
 
   return (
@@ -123,7 +130,7 @@ export function ChatView() {
             <ApprovalCard key={i} approval={item.approval} busy={busy} onDecision={(d) => void decide(item.approval, d)} />
           ) : (
             <div key={i} className="tool-card muted">
-              {item.approval.tool}: {item.status === "approved" ? "aprobada" : "rechazada"}
+              {item.approval.tool}: {approvalLabel[item.status]}
             </div>
           );
         }
@@ -150,6 +157,14 @@ export function ChatView() {
     </div>
   );
 }
+
+const approvalLabel = {
+  pending: "pendiente",
+  sending: "enviando…",
+  approved: "aprobada y ejecutada",
+  denied: "rechazada",
+  failed: "no se ejecutó (la aprobación venció o falló)",
+} as const;
 
 function safeParse(text: string): unknown {
   try {
