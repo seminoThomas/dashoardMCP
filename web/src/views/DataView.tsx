@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GenericData } from "../components/GenericData";
 import { api } from "../lib/api";
 import type { Catalog, ToolResult } from "../lib/types";
@@ -11,18 +11,22 @@ function WidgetCard({ widget, catalog, days }: { widget: Widget; catalog: Catalo
   const info = catalog.tools.find((t) => t.name === widget.tool);
   const [extra, setExtra] = useState<Record<string, string>>({});
   const [state, setState] = useState<State>({ phase: "idle" });
+  const requestId = useRef(0);
   const missingInput = (widget.inputs ?? []).some((k) => !(extra[k] ?? "").trim());
 
   const load = useCallback(async () => {
     if (!info || !info.readOnly || missingInput) return;
+    const mine = ++requestId.current;
     setState({ phase: "loading" });
     try {
       const args = buildWidgetArgs(info.inputSchema, lastDays(days), extra);
       const res = await api<CallResponse>(`/api/tools/${widget.tool}/call`, { method: "POST", body: { args } });
       if (res.status !== "ok") throw new Error("La tool no devolvió un resultado de lectura");
       const result = (res as { result: ToolResult }).result;
+      if (mine !== requestId.current) return;
       setState(result.ok ? { phase: "ok", result } : { phase: "error", result, message: result.error ?? "n8n respondió con error" });
     } catch (err) {
+      if (mine !== requestId.current) return;
       setState({ phase: "error", message: err instanceof Error ? err.message : String(err) });
     }
   }, [info, days, extra, missingInput, widget.tool]);
@@ -50,7 +54,7 @@ function WidgetCard({ widget, catalog, days }: { widget: Widget; catalog: Catalo
             id={`w-${widget.id}-${key}`}
             value={extra[key] ?? ""}
             onChange={(e) => setExtra((x) => ({ ...x, [key]: e.target.value }))}
-            onKeyDown={(e) => e.key === "Enter" && void load()}
+            onKeyDown={(e) => e.key === "Enter" && state.phase !== "loading" && void load()}
           />
         </div>
       ))}
