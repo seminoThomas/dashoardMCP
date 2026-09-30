@@ -190,3 +190,33 @@ test("/api/chat redacta los secretos configurados en los eventos SSE de error", 
   assert.match(body, /event: error/);
   assert.ok(!body.includes(secret));
 });
+
+const leaky = {
+  async callTool() {
+    return { ok: false as const, error: "upstream said: Bearer abc.def-123 and key s3cr3t-value-xyz" };
+  },
+};
+const assertRedacted = (body: string) => {
+  assert.ok(!body.includes("abc.def-123"));
+  assert.ok(!body.includes("s3cr3t-value-xyz"));
+  assert.ok(body.includes("[redacted]"));
+};
+
+test("POST /api/tools/:name/call redacta el error del gateway en la respuesta 200", async () => {
+  const { app } = setup({ secrets: ["s3cr3t-value-xyz"], gateway: leaky });
+  const res = await post(app, "/api/tools/obs__metrics_funnel/call", { args: {} });
+  assert.equal(res.status, 200);
+  assertRedacted(await res.text());
+});
+
+test("POST /api/approvals/:id redacta el error del gateway en la respuesta executed", async () => {
+  const { app } = setup({ secrets: ["s3cr3t-value-xyz"], gateway: leaky });
+  const pending = (await (await post(app, "/api/tools/crm__tickets_create/call", { args: {} })).json()) as {
+    approval: { id: string; argsHash: string };
+  };
+  const res = await post(app, `/api/approvals/${pending.approval.id}`, { decision: "approve", argsHash: pending.approval.argsHash });
+  assert.equal(res.status, 200);
+  const text = await res.text();
+  assert.match(text, /executed/);
+  assertRedacted(text);
+});

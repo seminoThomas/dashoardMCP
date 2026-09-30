@@ -37,6 +37,9 @@ function safeEqual(a: string, b: string): boolean {
 export function createApp(deps: AppDeps): Hono {
   const app = new Hono();
   const errorMessage = (err: unknown) => redactSecrets(err instanceof Error ? err.message : String(err), deps.secrets);
+  // Respuestas JSON que pueden llevar texto del upstream (ToolResult): se redactan antes de salir.
+  const jsonRedacted = (c: Context, body: unknown) =>
+    c.body(redactSecrets(JSON.stringify(body), deps.secrets), 200, { "content-type": "application/json" });
   const writeEvent = (ev: ChatEvent) => redactSecrets(JSON.stringify(ev), deps.secrets);
   const chatDeps: ChatDeps = { llm: deps.llm, tools: deps.tools, maxIterations: deps.maxIterations };
 
@@ -50,7 +53,7 @@ export function createApp(deps: AppDeps): Hono {
 
   app.get("/api/tools", async (c) => {
     try {
-      return c.json(await deps.tools.getCatalog());
+      return jsonRedacted(c, await deps.tools.getCatalog());
     } catch (err) {
       return c.json({ error: "mcp_unavailable", message: errorMessage(err) }, 502);
     }
@@ -61,7 +64,7 @@ export function createApp(deps: AppDeps): Hono {
     if (!body.success) return c.json({ error: "invalid_body" }, 400);
     try {
       const r = await deps.tools.call(c.req.param("name"), body.data.args);
-      if (r.status === "ok") return c.json({ status: "ok", result: r.result });
+      if (r.status === "ok") return jsonRedacted(c, { status: "ok", result: r.result });
       if (r.status === "approval_required") return c.json({ status: "approval_required", approval: r.approval }, 202);
       return c.json({ status: "unknown_tool", error: r.error }, 404);
     } catch (err) {
@@ -83,7 +86,7 @@ export function createApp(deps: AppDeps): Hono {
     if (run.status === "rejected") {
       return c.json({ status: "rejected", reason: run.reason }, run.reason === "not_found" ? 404 : 409);
     }
-    return c.json({ status: "executed", result: run.result });
+    return jsonRedacted(c, { status: "executed", result: run.result });
   });
 
   app.get("/api/models", async (c) => {
