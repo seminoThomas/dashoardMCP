@@ -1,0 +1,83 @@
+import { toPublic, type ApprovalStore, type Args, type PendingApproval, type PublicApproval } from "./approvals.js";
+import type { McpGateway } from "./mcpGateway.js";
+import type { ToolInfo, ToolResult } from "./tools.js";
+
+export type CatalogSnapshot = { tools: ToolInfo[]; stale: boolean; fetchedAt: number };
+export type Scope = "playground" | "chat";
+
+export type GuardedCall =
+  | { status: "ok"; result: ToolResult }
+  | { status: "approval_required"; approval: PublicApproval }
+  | { status: "unknown_tool"; error: string };
+
+export type RunApproved<C> =
+  | { status: "executed"; approval: PendingApproval<C>; result: ToolResult }
+  | { status: "rejected"; reason: "not_found" | "expired" | "hash_mismatch" | "wrong_scope" };
+
+type Deps<C> = {
+  gateway: McpGateway;
+  approvals: ApprovalStore<C>;
+  now?: () => number;
+  catalogTtlMs?: number;
+};
+
+/**
+ * Única puerta hacia las tools: cachea el catálogo, deja pasar las lecturas y convierte
+ * cualquier escritura (o tool desconocida) en un pedido de aprobación / rechazo.
+ */
+export class ToolService<C = unknown> {
+  private cache: CatalogSnapshot | null = null;
+
+  constructor(private deps: Deps<C>) {}
+
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
+  }
+
+  async getCatalog(): Promise<CatalogSnapshot> {
+    const ttl = this.deps.catalogTtlMs ?? 60_000;
+    if (this.cache && !this.cache.stale && this.now() - this.cache.fetchedAt < ttl) return this.cache;
+    try {
+      const tools = await this.deps.gateway.listTools();
+      this.cache = { tools, stale: false, fetchedAt: this.now() };
+    } catch (err) {
+      if (!this.cache) throw err;
+      this.cache = { ...this.cache, stale: true };
+    }
+    return this.cache;
+  }
+
+  async find(name: string): Promise<ToolInfo | undefined> {
+    return (await this.getCatalog()).tools.find((t) => t.name === name);
+  }
+
+  requestApproval(tool: string, args: Args, context?: C): PublicApproval {
+    return toPublic(this.deps.approvals.create({ tool, args, context }));
+  }
+
+  async call(name: string, args: Args): Promise<GuardedCall> {
+    const info = await this.find(name);
+    if (!info) return { status: "unknown_tool", error: `Tool desconocida: ${name}` };
+    if (!info.readOnly) return { status: "approval_required", approval: this.requestApproval(name, args) };
+    return { status: "ok", result: await this.deps.gateway.callTool(name, args) };
+  }
+
+  private scopeOf(approval: PendingApproval<C>): Scope {
+    return approval.context === undefined ? "playground" : "chat";
+  }
+
+  async claimAndRun(id: string, argsHash: string, scope: Scope): Promise<RunApproved<C>> {
+    const pending = this.deps.approvals.peek(id);
+    if (pending && this.scopeOf(pending) !== scope) return { status: "rejected", reason: "wrong_scope" };
+    const claim = this.deps.approvals.claim(id, argsHash);
+    if (!claim.ok) return { status: "rejected", reason: claim.reason };
+    const result = await this.deps.gateway.callTool(claim.approval.tool, claim.approval.args);
+    return { status: "executed", approval: claim.approval, result };
+  }
+
+  deny(id: string, scope: Scope): PendingApproval<C> | null {
+    const pending = this.deps.approvals.peek(id);
+    if (!pending || this.scopeOf(pending) !== scope) return null;
+    return this.deps.approvals.deny(id);
+  }
+}
