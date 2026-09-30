@@ -76,6 +76,7 @@ export class ApprovalStore<C = unknown> {
     if (!approval) return { ok: false, reason: "not_found" };
     this.entries.delete(id);
     if (this.now() >= approval.expiresAt) return { ok: false, reason: "expired" };
+    if (hashArgs(approval.args) !== approval.argsHash) return { ok: false, reason: "hash_mismatch" };
     if (approval.argsHash !== argsHash) return { ok: false, reason: "hash_mismatch" };
     return { ok: true, approval };
   }

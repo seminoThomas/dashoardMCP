@@ -69,3 +69,11 @@ test("un id inexistente es not_found", () => {
   const { s } = store();
   assert.deepEqual(s.claim("nope", "h"), { ok: false, reason: "not_found" });
 });
+
+test("si los args devueltos se mutan después de create, claim rechaza", () => {
+  const { s } = store();
+  const a = s.create({ tool: "t", args: { x: 1 } });
+  a.args.x = 999;
+  assert.deepEqual(s.claim(a.id, a.argsHash), { ok: false, reason: "hash_mismatch" });
+  assert.deepEqual(s.claim(a.id, a.argsHash), { ok: false, reason: "not_found" });
+});
