@@ -12,6 +12,9 @@ export default defineConfig(({ mode }) => {
   const port = env.DASHBOARD_PORT || "8788";
   return {
     plugins: [react()],
+    // Pre-empaquetar todo al arrancar: si Vite descubre una dependencia recién cuando se abre una pestaña,
+    // re-optimiza en caliente y el navegador queda con hashes viejos (504 Outdated Optimize Dep → pantalla en blanco).
+    optimizeDeps: { include: ["react", "react-dom/client", "react/jsx-dev-runtime", "react-markdown", "remark-gfm"] },
     server: {
       port: 5173,
       proxy: { "/api": `http://${host}:${port}` },
