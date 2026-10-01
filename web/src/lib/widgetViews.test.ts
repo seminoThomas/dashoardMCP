@@ -85,6 +85,9 @@ test("sesiones activas: resumen por estado y SLA en vez de una barra por sesión
   const bars = v.parts.find((p) => p.kind === "bars");
   assert.ok(bars && bars.kind === "bars");
   assert.deepEqual(bars.bars.map((b) => [b.label, b.value]), [["Handoff", 2], ["Clasificado", 1]]);
+  const table = v.parts.find((p) => p.kind === "table");
+  assert.ok(table && table.kind === "table");
+  assert.deepEqual(table.rows.map((r) => r[3]), ["En tiempo", "En riesgo", "En tiempo"]);
 });
 
 test("tiempo de respuesta: métrica principal legible y el método como aclaración", () => {
@@ -116,4 +119,154 @@ test("stageLabel traduce etapas estándar de HubSpot", () => {
   assert.equal(stageLabel("qualifiedtobuy"), "Calificado para comprar");
   assert.equal(stageLabel("closedlost"), "Cerrado perdido");
   assert.equal(stageLabel("123"), "Etapa 123");
+});
+
+// ---- Tools implementadas el 2026-10-01 (formas reales de prod) ----
+
+const rango = { desde: "2026-09-24T09:01:03-06:00", hasta: "2026-10-01T09:01:03-06:00", por_defecto: false };
+const partOf = <K extends string>(v: ReturnType<typeof toView>, kind: K, title?: string) => {
+  assert.ok(v.kind === "composite", `esperaba composite, vino ${v.kind}`);
+  const p = v.parts.find((x) => x.kind === kind && (title === undefined || ("title" in x && x.title === title)));
+  assert.ok(p, `falta la parte ${kind} ${title ?? ""}`);
+  return p as Extract<typeof p, { kind: K }>;
+};
+
+test("un error de la fuente completa (data.error) se muestra como falla, no como 'sin datos'", () => {
+  const v = toView("latency", { rango, error: "La API de n8n no devolvió JSON válido" });
+  assert.deepEqual(v, { kind: "failed", message: "La API de n8n no devolvió JSON válido" });
+});
+
+test("latencia: mediana de producción arriba, por workflow y por ruta", () => {
+  const v = toView("latency", {
+    rango,
+    respuesta_por_mensaje: [
+      { workflow: "Chatbot Treble (producción)", respuesta_por_mensaje: { cantidad: 47, p50_s: 65.6, p90_s: 99.5 }, muestra: { parcial: false } },
+      { workflow: "Chatbot Treble (test)", respuesta_por_mensaje: { cantidad: 74, p50_s: 51.3, p90_s: 74.4 }, muestra: { parcial: true } },
+      { workflow: "Roto", error: "timeout" },
+    ],
+    clasificacion_a_respuesta_por_ruta: { SERVICIO: { cantidad: 25, p50_s: 130, p90_s: 413.1 }, FAQ: { cantidad: 1, p50_s: 93.6, p90_s: 93.6 } },
+    nota: "explicación",
+  });
+  const stats = partOf(v, "stats");
+  assert.deepEqual(stats.items.map((i) => [i.label, i.value]), [
+    ["Mediana en producción", "1.1 min"],
+    ["P90 en producción", "1.7 min"],
+    ["Mensajes medidos", "47"],
+  ]);
+  const wf = partOf(v, "bars", "Respuesta por mensaje (mediana)");
+  assert.deepEqual(wf.bars.map((b) => [b.label, b.value, b.display]), [
+    ["Chatbot Treble (producción)", 65.6, "1.1 min · p90 1.7 min · 47 msj"],
+    ["Chatbot Treble (test)", 51.3, "51.3 s · p90 1.2 min · 74 msj"],
+  ]);
+  const rutas = partOf(v, "bars", "De clasificación a respuesta, por ruta (mediana)");
+  assert.deepEqual(rutas.bars.map((b) => b.label), ["Servicio", "FAQ"]);
+  assert.equal(rutas.bars[1].display, "1.6 min · p90 1.6 min · 1 sesión");
+  assert.ok(v.kind === "composite");
+  assert.ok(v.notes.includes("explicación"));
+  assert.ok(v.notes.some((n) => n.includes("Roto") && n.includes("timeout")));
+  assert.ok(v.notes.some((n) => /parcial/i.test(n) && n.includes("Chatbot Treble (test)")));
+});
+
+test("derivación a humano: tasa arriba, por intención, por día ordenado y motivos", () => {
+  const v = toView("handoff-rate", {
+    rango,
+    sesiones: 28,
+    derivadas_a_humano: 14,
+    tasa_derivacion_pct: 50,
+    por_intencion_inicial: { SERVICIO: { sesiones: 22, derivadas: 12, tasa_pct: 54.5 }, CIERRE: { sesiones: 1, derivadas: 0, tasa_pct: 0 } },
+    por_dia: { "2026-09-30": { sesiones: 8, derivadas: 6, tasa_pct: 75 }, "2026-09-28": { sesiones: 6, derivadas: 1, tasa_pct: 16.7 } },
+    motivos_de_derivacion: { DECISION_DEL_BOT: 14 },
+    nota: "cómo se cuenta",
+  });
+  assert.deepEqual(partOf(v, "stats").items.map((i) => [i.label, i.value]), [
+    ["Tasa de derivación", "50%"],
+    ["Derivadas", "14"],
+    ["Sesiones", "28"],
+  ]);
+  assert.deepEqual(partOf(v, "bars", "Por intención inicial").bars.map((b) => [b.label, b.display]), [
+    ["Servicio", "54.5% · 12 de 22"],
+    ["Cierre", "0% · 0 de 1"],
+  ]);
+  assert.deepEqual(partOf(v, "bars", "Por día").bars.map((b) => b.label), ["28/09", "30/09"]);
+  assert.deepEqual(partOf(v, "bars", "Motivos").bars.map((b) => [b.label, b.value]), [["Decisión del bot", 14]]);
+});
+
+test("errores: total, top de workflows y tabla solo con los que traen detalle", () => {
+  const v = toView("errors", {
+    rango,
+    total: 124,
+    por_workflow: { Scraper: 29, "Detección de errores": 17 },
+    errores: [
+      { workflow: "Detección de errores", inicio: "2026-10-01T08:43:32-06:00", nodo_con_error: "Send a message", mensaje: "Parameter 'blocksUi' could not be parsed" },
+      { workflow: "Scraper", inicio: "2026-09-30T08:00:00-06:00" },
+    ],
+    muestra: { ejecuciones_con_error_leidas: 250, parcial: true },
+    nota: "detalle de los 10 más recientes",
+  });
+  assert.deepEqual(partOf(v, "stats").items.map((i) => [i.label, i.value]), [
+    ["Errores", "124"],
+    ["Workflows afectados", "2"],
+  ]);
+  assert.deepEqual(partOf(v, "bars", "Por workflow").bars.map((b) => [b.label, b.value]), [["Scraper", 29], ["Detección de errores", 17]]);
+  const table = partOf(v, "table");
+  assert.deepEqual(table.columns, ["Cuándo", "Workflow", "Nodo", "Error"]);
+  assert.equal(table.rows.length, 1);
+  assert.equal(table.rows[0][3], "Parameter 'blocksUi' could not be parsed");
+  assert.ok(v.kind === "composite" && v.notes.some((n) => /parcial/i.test(n) && n.includes("250")));
+});
+
+test("corridas de IA: tabla por agente, totales y errores del modelo principal", () => {
+  const v = toView("ai-runs", {
+    rango,
+    por_agente: [
+      { agente: "WA-03 Router (intención)", corridas: 40, fallidas: 0, duracion: { p50_s: 16.7, p90_s: 37.4 }, usaron_modelo_de_respaldo: 0, tasa_respaldo_pct: 0, errores_modelo_principal: {} },
+      {
+        agente: "WA-11a Extractor",
+        corridas: 39,
+        fallidas: 2,
+        duracion: { p50_s: 6.4, p90_s: 26.4 },
+        usaron_modelo_de_respaldo: 4,
+        tasa_respaldo_pct: 10.3,
+        errores_modelo_principal: { "Cannot read properties of undefined (reading 'map')": 5 },
+      },
+      { agente: "WA-11b", error: "La API de n8n falló" },
+    ],
+    nota: "últimas 40 corridas",
+  });
+  assert.deepEqual(partOf(v, "stats").items.map((i) => [i.label, i.value]), [
+    ["Corridas", "79"],
+    ["Fallidas", "2"],
+    ["Usaron modelo de respaldo", "4"],
+  ]);
+  const table = partOf(v, "table");
+  assert.deepEqual(table.columns, ["Agente", "Corridas", "Fallidas", "Mediana", "P90", "Respaldo"]);
+  assert.deepEqual(table.rows[1], ["WA-11a Extractor", "39", "2", "6.4 s", "26.4 s", "4 (10.3%)"]);
+  assert.equal(table.rows.length, 2);
+  assert.ok(v.kind === "composite");
+  assert.ok(v.notes.some((n) => n.includes("WA-11a Extractor") && n.includes("×5")));
+  assert.ok(v.notes.some((n) => n.includes("WA-11b") && n.includes("La API de n8n falló")));
+});
+
+test("respuestas enviadas: totales, por acción, por desenlace y últimas respuestas", () => {
+  const v = toView("deliveries", {
+    rango,
+    total: 62,
+    sesiones: 27,
+    por_accion: { CONTINUAR: 47, HANDOFF: 14 },
+    por_desenlace: { SIN_DATO: 37, DERIVADO_ASESOR: 14 },
+    entregas: [{ timestamp: "2026-10-01T08:44:38-06:00", telefono: "+520000", accion: "HANDOFF", desenlace: "DERIVADO_ASESOR", respuesta: "x".repeat(300) }],
+    truncado: true,
+  });
+  assert.deepEqual(partOf(v, "stats").items.map((i) => [i.label, i.value]), [
+    ["Respuestas enviadas", "62"],
+    ["Sesiones", "27"],
+  ]);
+  assert.deepEqual(partOf(v, "bars", "Por acción").bars.map((b) => b.label), ["Continuar", "Handoff"]);
+  assert.deepEqual(partOf(v, "bars", "Por desenlace").bars.map((b) => b.label), ["Sin dato", "Derivado asesor"]);
+  const table = partOf(v, "table");
+  assert.deepEqual(table.columns, ["Cuándo", "Teléfono", "Acción", "Desenlace", "Respuesta"]);
+  // Hora de CDMX (la del negocio y la de n8n), sin importar la zona horaria de quien mira.
+  assert.equal(table.rows[0][0], "01/10, 08:44");
+  assert.ok(table.rows[0][4].length <= 141 && table.rows[0][4].endsWith("…"));
+  assert.ok(v.kind === "composite" && v.notes.some((n) => /más recientes/i.test(n)));
 });

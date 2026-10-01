@@ -78,6 +78,13 @@ export function WidgetBody({ view }: { view: View }) {
           <p className="muted">{view.reason}</p>
         </div>
       );
+    case "failed":
+      return (
+        <div className="widget-error">
+          <p>n8n no pudo leer la fuente de estos datos.</p>
+          <p className="muted">{view.message}</p>
+        </div>
+      );
     case "empty":
       return <p className="muted empty">Sin datos en este período.</p>;
     case "composite":

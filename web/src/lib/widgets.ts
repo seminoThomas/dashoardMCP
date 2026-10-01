@@ -1,18 +1,22 @@
 export type Widget = { id: string; title: string; tool: string; inputs?: string[] };
 export type DateRange = { from: string; to: string };
 
+// Orden = prioridad de lectura: primero la operación del bot, después ventas y al final diagnóstico técnico.
 export const WIDGETS: Widget[] = [
-  { id: "funnel", title: "Embudo de conversión", tool: "obs__metrics_funnel" },
-  { id: "conversion", title: "Conversión cotización → deal", tool: "obs__metrics_conversion" },
-  { id: "latency", title: "Latencia por etapa", tool: "obs__metrics_latency" },
-  { id: "errors", title: "Errores de workflows", tool: "obs__errors_list" },
-  { id: "flow-health", title: "Salud del workflow", tool: "obs__flow_health", inputs: ["workflow_id"] },
-  { id: "handoff-stats", title: "Handoffs por motivo", tool: "handoff__handoffs_stats" },
-  { id: "handoff-response", title: "Tiempo de respuesta de handoffs", tool: "handoff__handoffs_response_time" },
-  { id: "handoff-sentiment", title: "Sentimiento en handoffs", tool: "handoff__handoffs_sentiment_trend" },
   { id: "sessions-active", title: "Sesiones activas", tool: "conversations__sessions_active" },
   { id: "intents", title: "Distribución de intenciones", tool: "conversations__intents_distribution" },
+  { id: "funnel", title: "Embudo de conversión", tool: "obs__metrics_funnel" },
+  { id: "handoff-rate", title: "Derivación a humano", tool: "obs__metrics_handoff_rate" },
+  { id: "latency", title: "Tiempo de respuesta del bot", tool: "obs__metrics_latency" },
+  { id: "deliveries", title: "Respuestas enviadas", tool: "delivery__deliveries_list" },
   { id: "pipeline", title: "Pipeline de deals", tool: "crm__pipeline_stats" },
+  { id: "handoff-response", title: "Tiempo de respuesta de asesores", tool: "handoff__handoffs_response_time" },
+  { id: "handoff-stats", title: "Handoffs por motivo", tool: "handoff__handoffs_stats" },
+  { id: "handoff-sentiment", title: "Sentimiento en handoffs", tool: "handoff__handoffs_sentiment_trend" },
+  { id: "ai-runs", title: "Agentes de IA", tool: "obs__ai_runs" },
+  { id: "errors", title: "Errores de workflows", tool: "obs__errors_list" },
+  { id: "conversion", title: "Conversión cotización → deal", tool: "obs__metrics_conversion" },
+  { id: "flow-health", title: "Salud del workflow", tool: "obs__flow_health", inputs: ["workflow_id"] },
 ];
 
 export function lastDays(days: number, now: Date = new Date()): DateRange {
