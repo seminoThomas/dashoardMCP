@@ -8,7 +8,7 @@ El dashboard **consume el MCP por HTTP**; no importa su código. Este repo es in
 
 ## Puesta en marcha
 
-1. En el repo del MCP (`../MCP`, rama `feat/mcp-readonly-hint` hasta que se mergee), levantarlo en modo HTTP apuntando a n8n: `npm run dev:http` (corre el código actual con `tsx`). `npm run start:http` sirve `dist/`, que hay que recompilar para que incluya los `readOnlyHint`; sin ellos el dashboard trata **todas** las tools como escritura.
+1. En el repo del MCP (`../MCP`, rama `main`), levantarlo en modo HTTP apuntando a n8n: `npm run dev:http` (corre el código actual con `tsx`). `npm run start:http` sirve `dist/`, que hay que recompilar para que incluya los `readOnlyHint`; sin ellos el dashboard trata **todas** las tools como escritura.
 2. En este repo: `npm install`.
 3. `cp env.example .env` y completar `MCP_HTTP_KEY`, `HELMCODE_API_KEY` y `DASHBOARD_TOKEN` (mínimo 16 caracteres); opcionalmente `MCP_URL`. Este `.env` es independiente del `.env` del MCP.
 4. Dos terminales: `npm run dev:server` (API en `127.0.0.1:8788`) y `npm run dev:web` (SPA en `http://localhost:5173`).
@@ -30,6 +30,17 @@ El dashboard **consume el MCP por HTTP**; no importa su código. Este repo es in
 ## Modelos
 
 El selector del chat lista los modelos de chat de HelmCode. Tool calling todavía sin verificar con modelos reales: probarlo con la key real (ver checklist).
+
+## Tableros compartidos
+
+- Los tableros del constructor de gráficos viven en un único `boards.json` dentro de `DASHBOARD_DATA_DIR` (default `./data`, ignorado por git).
+- Antes de cada escritura se guarda un backup `boards.json.bak` (una sola generación). Si el `boards.json` no es JSON válido o no cumple el esquema, se aparta como `boards.corrupt-<epochMs>.json` y el servidor arranca vacío.
+- Restauración manual (con el servidor detenido): copiar `boards.json.bak` sobre `boards.json` y volver a arrancar.
+- En producción `DASHBOARD_DATA_DIR` **debe** ser un volumen persistente. Los tableros son solo configuración (tools, args y medidas): no contienen datos de clientes.
+
+## Caché de lecturas
+
+El servidor cachea las llamadas de **solo lectura** idénticas: TTL de 30 s (medido desde que la respuesta resuelve), dedupe de llamadas en vuelo (dos llamadas iguales comparten una sola consulta al MCP) y las respuestas con `ok:false` no se cachean. Esto también aplica al chat IA, que por lo tanto puede ver datos de hasta 30 s de antigüedad (aceptado y documentado).
 
 ## Límites conocidos
 
