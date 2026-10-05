@@ -2,6 +2,8 @@ import { timingSafeEqual } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
+import { boardInputSchema, LIMITS, type BoardInput } from "./boardSchema.js";
+import type { BoardStore } from "./boardStore.js";
 import { newChat, resumeChat, runChat, type ChatDeps, type ChatEvent, type ChatResume } from "./chatLoop.js";
 import type { LlmClient } from "./helmcode.js";
 import { redactSecrets } from "./redact.js";
@@ -15,6 +17,7 @@ type AppDeps = {
   maxIterations?: number;
   // Secretos configurados que nunca deben viajar al navegador.
   secrets?: string[];
+  boards?: BoardStore;
 };
 
 const callBody = z.object({ args: z.record(z.unknown()).default({}) });
@@ -49,6 +52,44 @@ export function createApp(deps: AppDeps): Hono {
     const provided = c.req.header("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim() ?? "";
     if (!safeEqual(provided, deps.token)) return c.json({ error: "unauthorized" }, 401);
     await next();
+  });
+
+  const firstIssue = (e: z.ZodError) => { const i = e.issues[0]; return i ? `${i.path.join(".") || "(raíz)"}: ${i.message}` : "cuerpo inválido"; };
+  const storeError = (c: Context, err: unknown) => {
+    console.error("[boards] error de almacenamiento:", err instanceof Error ? err.message : String(err));   // solo al log del servidor
+    return c.json({ error: "storage_error", message: "No se pudo guardar el tablero" }, 500);
+  };
+  const unavailable = (c: Context) => c.json({ error: "boards_unavailable" }, 503);
+  async function readJson(c: Context): Promise<{ ok: true; json: unknown } | { ok: false; res: Response }> {
+    const text = await c.req.text();
+    if (Buffer.byteLength(text, "utf8") > LIMITS.maxBodyBytes) return { ok: false, res: c.json({ error: "payload_too_large" }, 413) };
+    try { return { ok: true, json: JSON.parse(text) }; }
+    catch { return { ok: false, res: c.json({ error: "invalid_body", message: "JSON inválido" }, 400) }; }
+  }
+  /** Tool de escritura → nombre; desconocida o catálogo caído → se acepta (el widget queda "obsoleto" en el front). */
+  const writeToolIn = async (input: BoardInput): Promise<string | null> => {
+    for (const w of input.widgets) for (const s of w.sources) {
+      try { const info = await deps.tools.find(s.tool); if (info && info.readOnly === false) return s.tool; } catch { /* catálogo caído */ }
+    }
+    return null;
+  };
+  app.get("/api/boards", async (c) => {
+    if (!deps.boards) return unavailable(c);
+    try { return c.json({ boards: await deps.boards.list() }); } catch (err) { return storeError(c, err); }
+  });
+  app.post("/api/boards", async (c) => {
+    if (!deps.boards) return unavailable(c);
+    const body = await readJson(c);
+    if (!body.ok) return body.res;
+    const parsed = boardInputSchema.safeParse(body.json);
+    if (!parsed.success) return c.json({ error: "invalid_body", message: firstIssue(parsed.error) }, 400);
+    const bad = await writeToolIn(parsed.data);
+    if (bad) return c.json({ error: "invalid_body", message: `La tool ${bad} no es de solo lectura` }, 400);
+    try { return c.json({ board: await deps.boards.create(parsed.data) }, 201); }
+    catch (err) {
+      if (err instanceof Error && err.message === "limit:boards") return c.json({ error: "limit_reached", message: "Máximo 100 tableros" }, 409);
+      return storeError(c, err);
+    }
   });
 
   app.get("/api/tools", async (c) => {
