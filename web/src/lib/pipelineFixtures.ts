@@ -36,6 +36,13 @@ export const errorsListSchema = envSchema(objN({
   muestra: objN({ parcial: { anyOf: [{ type: "boolean" }, nul], "x-flag": "partial" } }),
 }));
 
+export const sentimentTrendSchema = envSchema(objN({
+  items: arrN("items", "Sentimiento", { periodo: timeS({ "x-grain": "day", "x-tz": "utc" }), sentimiento: dim(), count: measureN("count") }),
+}));
+export const funnelSchema = envSchema(recN("funnel", "Embudo", {
+  sesiones_totales: measureN("count"), leads_identificados: measureN("count"), tasa_lead_a_registro_pct: rate(), nota: str(),
+}));
+
 export const tool = (name: string, outputSchema: J | undefined, over: Partial<ToolInfo> = {}): ToolInfo => ({
   name, domain: name.split("__")[0], description: "", inputSchema: { type: "object", properties: { from: {}, to: {} } },
   ...(outputSchema ? { outputSchema } : {}), readOnly: true, async: false, ...over,
