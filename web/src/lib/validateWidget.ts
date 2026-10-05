@@ -51,5 +51,5 @@ export function validateWidget(widget: WidgetInput, catalog: ToolInfo[]): { ok: 
   const anyKey = keyResults.some((k) => k.ok);
   for (const k of keyResults) if (!k.ok) add("key_missing", anyKey ? "warning" : "error", k.path, `La fuente ${k.alias} no tiene la llave elegida.`);
   if (widget.chart === "pie" && widget.key.kind === "time") add("pie_needs_dimension", "warning", "chart", "La torta se lee mejor con una dimensión como llave.");
-  return { ok: !issues.some((x) => x.severity === "error"), obsolete: issues.some((x) => OBSOLETE.has(x.code)), issues };
+  return { ok: !issues.some((x) => x.severity === "error"), obsolete: issues.some((x) => x.severity === "error" && OBSOLETE.has(x.code)), issues };
 }

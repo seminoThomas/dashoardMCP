@@ -33,7 +33,6 @@ export function SourceEditor({
   const rs = rowSets.find((r) => r.path === source.rowSet);
   const keyCols = rs ? keyColumnsFor(rs, widget.key.kind) : [];
   const measureCols = rs ? rs.columns.filter((c) => c.role === "measure") : [];
-  const countCols = rs ? rs.columns.filter((c) => c.role === "dimension" || c.role === "time") : [];
   const requiredArgs = new Set([
     ...(Array.isArray((info?.inputSchema as { required?: unknown } | undefined)?.required) ? ((info!.inputSchema as { required: string[] }).required) : []),
     ...readRequiresOneOf(info?.outputSchema).flat(),
@@ -47,7 +46,7 @@ export function SourceEditor({
   };
   const pickRowSet = (path: string) => {
     const nextRs = rowSets.find((r) => r.path === path);
-    onChange({ ...source, rowSet: path, measures: [], keyPath: undefined, unpivot: undefined, args: {}, ...(nextRs ? { measures: (defaultSource(source.alias, source.tool, nextRs).measures) } : {}) });
+    onChange({ ...source, rowSet: path, measures: nextRs ? defaultSource(source.alias, source.tool, nextRs).measures : [], keyPath: undefined, unpivot: undefined, args: {} });
   };
   const setArg = (name: string, value: string) => onChange({ ...source, args: { ...source.args, [name]: value } });
   const addMeasure = (path: string) => {
@@ -57,29 +56,33 @@ export function SourceEditor({
 
   return (
     <div className="source-card">
+      <div className="source-head">
+        <span className="badge">{source.alias}</span>
+        <span className="muted">{source.tool || "sin tool"}</span>
+        <span className="spacer" />
+        <button type="button" className="btn secondary" onClick={onRemove}>Quitar</button>
+      </div>
+
       <SourcePicker catalog={catalog} value={source.tool} onPick={pickTool} />
 
-      {rs && (
-        <div className="field">
-          <label>Conjunto de filas</label>
-          <select value={source.rowSet} onChange={(e) => pickRowSet(e.target.value)}>
-            {rowSets.map((r) => <option key={r.path} value={r.path}>{r.label}</option>)}
-          </select>
-        </div>
-      )}
-
-      {rs && (
-        <div className="field">
-          <label>Columna llave (vacío = automática)</label>
-          <select value={source.keyPath ?? ""} onChange={(e) => onChange({ ...source, keyPath: e.target.value || undefined })}>
-            <option value="">Automática</option>
-            {keyCols.map((c) => <option key={c.path} value={c.path}>{c.label}</option>)}
-          </select>
+      {(rowSets.length > 0 || rs) && (
+        <div className="fields">
+          <div className="field"><label htmlFor={`rs-${source.alias}`}>Conjunto de filas</label>
+            <select id={`rs-${source.alias}`} value={source.rowSet} onChange={(e) => pickRowSet(e.target.value)}>
+              {rowSets.map((r) => <option key={r.path} value={r.path}>{r.label}</option>)}
+            </select>
+          </div>
+          <div className="field"><label htmlFor={`key-${source.alias}`}>Columna llave</label>
+            <select id={`key-${source.alias}`} value={source.keyPath ?? ""} onChange={(e) => onChange({ ...source, keyPath: e.target.value || undefined })}>
+              <option value="">Automática</option>
+              {keyCols.map((c) => <option key={c.path} value={c.path}>{c.label}</option>)}
+            </select>
+          </div>
         </div>
       )}
 
       {rs?.kind === "record" && (
-        <label>
+        <label className="check">
           <input type="checkbox" checked={!!source.unpivot} onChange={(e) => onChange({ ...source, unpivot: e.target.checked })} /> Despivotar medidas (una barra por medida)
         </label>
       )}
@@ -87,41 +90,48 @@ export function SourceEditor({
       {rs && (
         <fieldset>
           <legend>Medidas</legend>
+          {source.measures.length === 0 && <p className="muted">Agregá al menos una medida.</p>}
           {source.measures.map((m, i) => {
             const col = m.path === "*" ? defaultColumn("*") : rs.columns.find((c) => c.path === m.path);
             const aggs: AggName[] = m.path === "*" ? ["count"] : col ? allowedAggs(col) : [];
             return (
               <div className="measure-row" key={i}>
-                <select value={m.path} onChange={(e) => { const removed = removeMeasure(source, m.path); onChange(setMeasure(removed, e.target.value === "*" ? defaultColumn("*") : (rs.columns.find((c) => c.path === e.target.value) ?? defaultColumn(e.target.value)), e.target.value === "*" ? "count" : undefined)); }}>
+                <select aria-label="Columna" value={m.path} onChange={(e) => { const removed = removeMeasure(source, m.path); onChange(setMeasure(removed, e.target.value === "*" ? defaultColumn("*") : (rs.columns.find((c) => c.path === e.target.value) ?? defaultColumn(e.target.value)), e.target.value === "*" ? "count" : undefined)); }}>
                   {measureCols.map((c) => <option key={c.path} value={c.path}>{c.label}{c.pii ? " (datos personales)" : ""}</option>)}
-                  {countCols.length > 0 && <option value="*">Filas (*)</option>}
+                  <option value="*">Filas (*)</option>
                 </select>
-                <select value={m.agg} onChange={(e) => onChange(setMeasure(source, col ?? defaultColumn(m.path), e.target.value as AggName))}>
+                <select aria-label="Agregación" value={m.agg} onChange={(e) => onChange(setMeasure(source, col ?? defaultColumn(m.path), e.target.value as AggName))}>
                   {aggs.map((a) => <option key={a} value={a}>{a}</option>)}
                 </select>
-                <input placeholder="Etiqueta (opcional)" value={m.label ?? ""} onChange={(e) => onChange({ ...source, measures: source.measures.map((x, j) => (j === i ? { ...x, label: e.target.value || undefined } : x)) })} />
-                <button type="button" className="btn" onClick={() => onChange(removeMeasure(source, m.path))}>Quitar</button>
+                <input aria-label="Etiqueta" placeholder="Etiqueta (opcional)" value={m.label ?? ""} onChange={(e) => onChange({ ...source, measures: source.measures.map((x, j) => (j === i ? { ...x, label: e.target.value || undefined } : x)) })} />
+                <button type="button" className="btn secondary" onClick={() => onChange(removeMeasure(source, m.path))}>Quitar</button>
               </div>
             );
           })}
-          <button type="button" className="btn" disabled={measureCols.length === 0} onClick={() => onChange(setMeasure(source, measureCols[0]))}>Agregar medida</button>
+          <div className="measure-add">
+            <select aria-label="Agregar medida" value="" onChange={(e) => { if (e.target.value) addMeasure(e.target.value); }}>
+              <option value="">+ Agregar medida…</option>
+              {measureCols.map((c) => <option key={c.path} value={c.path}>{c.label}{c.pii ? " (datos personales)" : ""}</option>)}
+              <option value="*">Filas (*)</option>
+            </select>
+          </div>
         </fieldset>
       )}
 
       {argFields.length > 0 && (
         <fieldset>
           <legend>Parámetros</legend>
-          {argFields.map((f) => (
-            <div className="field" key={f.name}>
-              <label htmlFor={`arg-${source.alias}-${f.name}`}>{f.label}{requiredArgs.has(f.name) ? " *" : ""}</label>
-              <input id={`arg-${source.alias}-${f.name}`} value={String(source.args[f.name] ?? "")} onChange={(e) => setArg(f.name, e.target.value)} />
-            </div>
-          ))}
+          <div className="fields">
+            {argFields.map((f) => (
+              <div className="field" key={f.name}>
+                <label htmlFor={`arg-${source.alias}-${f.name}`}>{f.label}{requiredArgs.has(f.name) ? " *" : ""}</label>
+                <input id={`arg-${source.alias}-${f.name}`} value={String(source.args[f.name] ?? "")} onChange={(e) => setArg(f.name, e.target.value)} />
+              </div>
+            ))}
+          </div>
           <p className="note">El tablero es compartido: no pongas datos de clientes en los parámetros.</p>
         </fieldset>
       )}
-
-      <button type="button" className="btn" onClick={onRemove}>Quitar fuente</button>
     </div>
   );
 }

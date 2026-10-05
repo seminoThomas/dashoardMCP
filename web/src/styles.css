@@ -119,3 +119,20 @@ table.data th { color: var(--muted); font-weight: 600; position: sticky; top: 0;
 .source-card { border: 1px dashed var(--border); border-radius: 8px; padding: 10px; display: grid; gap: 8px; }
 .measure-row { display: grid; grid-template-columns: minmax(0,2fr) minmax(0,1fr) minmax(0,2fr) auto; gap: 6px; align-items: end; }
 @media (max-width: 700px) { .measure-row { grid-template-columns: 1fr; } }
+
+/* Editor de widgets: grillas y tarjetas de fuente. */
+.editor-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.editor .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+.editor .field { display: flex; flex-direction: column; gap: 4px; }
+.editor .field input, .editor .field select { padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); }
+.editor legend { font-weight: 600; color: var(--muted); padding: 0 6px; }
+.editor-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.source-card { display: grid; gap: 10px; }
+.source-head { display: flex; align-items: center; gap: 8px; padding-bottom: 6px; border-bottom: 1px dashed var(--border); }
+.source-card fieldset { border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin: 0; }
+.check { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.measure-add { margin-top: 8px; }
+.measure-add select { padding: 6px 10px; border: 1px dashed var(--border); border-radius: 6px; background: transparent; color: var(--muted); }
+.issue { margin: 4px 0; padding: 6px 10px; border-radius: 6px; font-size: 13px; }
+.issue.error { background: var(--bad-bg); color: var(--bad); }
+.issue.warning { background: var(--warn-bg); color: var(--warn); }

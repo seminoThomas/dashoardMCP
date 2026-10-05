@@ -2,7 +2,7 @@ import { useState } from "react";
 import { extractRowSets } from "../lib/rowSets";
 import { validateWidget } from "../lib/validateWidget";
 import { defaultKeyFor, isSaveable, nextAlias, removeSource } from "../lib/widgetDraft";
-import type { WidgetInput } from "../lib/boardTypes";
+import type { WidgetInput, SourceSpec } from "../lib/boardTypes";
 import type { Catalog } from "../lib/types";
 import { SourceEditor, defaultSource } from "./SourceEditor";
 
@@ -19,7 +19,7 @@ export function WidgetEditor({
 }) {
   const [draft, setDraft] = useState<WidgetInput>(initial);
   const set = <K extends keyof WidgetInput>(key: K, value: WidgetInput[K]) => setDraft((d) => ({ ...d, [key]: value }));
-  const setSource = (i: number, s: WidgetInput["sources"][number]) => setDraft((d) => ({ ...d, sources: d.sources.map((x, j) => (j === i ? s : x)) }));
+  const setSource = (i: number, s: SourceSpec) => setDraft((d) => ({ ...d, sources: d.sources.map((x, j) => (j === i ? s : x)) }));
 
   const dimensionOptions = (() => {
     const names = new Set<string>();
@@ -38,82 +38,91 @@ export function WidgetEditor({
   const errors = validation.issues.filter((i) => i.severity === "error");
   const warnings = validation.issues.filter((i) => i.severity === "warning");
   const canAddSource = nextAlias(draft.sources) !== null;
+  const canSave = validation.ok && isSaveable(draft) && !blocked;
 
   const addSource = () => {
     const alias = nextAlias(draft.sources);
-    const tool = catalog.tools.find((t) => safeRowSets(t.outputSchema).length > 0);
-    if (!alias || !tool) return;
-    const rs = safeRowSets(tool.outputSchema)[0];
-    const ns = defaultSource(alias, tool.name, rs);
-    const sources = [...draft.sources, ns];
-    const key = draft.sources.length === 0 ? defaultKeyFor(rs) : null;
-    setDraft((d) => ({ ...d, sources, ...(key ? { key } : {}) }));
+    if (!alias) return;
+    const ns: SourceSpec = { alias, tool: "", args: {}, rowSet: "data", measures: [] };
+    setDraft((d) => ({ ...d, sources: [...d.sources, ns] }));
   };
 
   return (
     <div className="editor card">
+      <div className="editor-head">
+        <strong>{initial.title === "Nuevo widget" ? "Nuevo widget" : `Editar «${initial.title}»`}</strong>
+      </div>
+
       <fieldset>
         <legend>General</legend>
-        <div className="field"><label>Título</label><input maxLength={120} value={draft.title} onChange={(e) => set("title", e.target.value)} /></div>
-        <div className="field"><label>Tipo</label>
-          <select value={draft.chart} onChange={(e) => set("chart", e.target.value as WidgetInput["chart"])}>
-            {["bar", "line", "pie", "table"].map((t) => <option key={t} value={t}>{t}</option>)}
-          </select>
-        </div>
-        <div className="field"><label>Rango (días)</label>
-          <select value={draft.range.days} onChange={(e) => set("range", { kind: "relative", days: Number(e.target.value) })}>
-            {[1, 7, 30].map((d) => <option key={d} value={d}>{d}</option>)}
-          </select>
-        </div>
-        <div className="field"><label>Ancho</label>
-          <select value={draft.layout.span} onChange={(e) => set("layout", { ...draft.layout, span: Number(e.target.value) as 1 | 2 })}>
-            <option value={1}>1</option>
-            <option value={2}>2</option>
-          </select>
+        <div className="fields">
+          <div className="field"><label htmlFor="w-title">Título</label><input id="w-title" maxLength={120} value={draft.title} onChange={(e) => set("title", e.target.value)} /></div>
+          <div className="field"><label htmlFor="w-chart">Tipo de gráfico</label>
+            <select id="w-chart" value={draft.chart} onChange={(e) => set("chart", e.target.value as WidgetInput["chart"])}>
+              {["bar", "line", "pie", "table"].map((t) => <option key={t} value={t}>{t}</option>)}
+            </select>
+          </div>
+          <div className="field"><label htmlFor="w-range">Rango</label>
+            <select id="w-range" value={draft.range.days} onChange={(e) => set("range", { kind: "relative", days: Number(e.target.value) })}>
+              <option value={1}>Últimas 24 h</option>
+              <option value={7}>Últimos 7 días</option>
+              <option value={30}>Últimos 30 días</option>
+            </select>
+          </div>
+          <div className="field"><label htmlFor="w-span">Ancho</label>
+            <select id="w-span" value={draft.layout.span} onChange={(e) => set("layout", { ...draft.layout, span: Number(e.target.value) as 1 | 2 })}>
+              <option value={1}>Normal</option>
+              <option value={2}>Doble</option>
+            </select>
+          </div>
         </div>
       </fieldset>
 
       <fieldset>
         <legend>Llave del cruce</legend>
-        <div className="field"><label>Tipo de llave</label>
-          <select value={draft.key.kind} onChange={(e) => set("key", e.target.value === "time" ? { kind: "time", grain: "day" } : { kind: "dimension", by: "metrica" })}>
-            <option value="time">Tiempo</option>
-            <option value="dimension">Dimensión</option>
-          </select>
+        <div className="fields">
+          <div className="field"><label htmlFor="w-keykind">Cruce por</label>
+            <select id="w-keykind" value={draft.key.kind} onChange={(e) => set("key", e.target.value === "time" ? { kind: "time", grain: "day" } : { kind: "dimension", by: dimensionOptions[0] ?? "metrica" })}>
+              <option value="time">Tiempo</option>
+              <option value="dimension">Dimensión</option>
+            </select>
+          </div>
+          {draft.key.kind === "time" ? (
+            <div className="field"><label htmlFor="w-grain">Grano</label>
+              <select id="w-grain" value={draft.key.grain} onChange={(e) => set("key", { kind: "time", grain: e.target.value as "hour" | "day" | "week" })}>
+                <option value="hour">Hora</option><option value="day">Día</option><option value="week">Semana</option>
+              </select>
+            </div>
+          ) : (
+            <div className="field"><label htmlFor="w-by">Dimensión</label>
+              <select id="w-by" value={draft.key.by} onChange={(e) => set("key", { kind: "dimension", by: e.target.value })}>
+                {dimensionOptions.length === 0 && <option value="metrica">metrica</option>}
+                {dimensionOptions.map((n) => <option key={n} value={n}>{n}</option>)}
+              </select>
+            </div>
+          )}
         </div>
-        {draft.key.kind === "time" ? (
-          <div className="field"><label>Grano</label>
-            <select value={draft.key.grain} onChange={(e) => set("key", { kind: "time", grain: e.target.value as "hour" | "day" | "week" })}>
-              {["hour", "day", "week"].map((g) => <option key={g} value={g}>{g}</option>)}
-            </select>
-          </div>
-        ) : (
-          <div className="field"><label>Dimensión</label>
-            <select value={draft.key.by} onChange={(e) => set("key", { kind: "dimension", by: e.target.value })}>
-              {dimensionOptions.map((n) => <option key={n} value={n}>{n}</option>)}
-            </select>
-          </div>
-        )}
       </fieldset>
 
       <fieldset>
         <legend>Fuentes</legend>
+        {draft.sources.length === 0 && <p className="muted">Todavía no hay fuentes. Agregá la primera y elegí su tool.</p>}
         {draft.sources.map((s, i) => (
           <SourceEditor key={s.alias} widget={draft} source={s} catalog={catalog} onChange={(next) => setSource(i, next)} onRemove={() => setDraft(removeSource(draft, s.alias))} />
         ))}
-        <button type="button" className="btn" disabled={!canAddSource} title={canAddSource ? undefined : "Máximo 6 fuentes por widget"} onClick={addSource}>Agregar fuente</button>
+        <button type="button" className="btn" disabled={!canAddSource} title={canAddSource ? undefined : "Máximo 6 fuentes por widget"} onClick={addSource}>+ Agregar fuente</button>
       </fieldset>
 
       <fieldset>
         <legend>Validación</legend>
-        {errors.map((i, k) => <p key={`e${k}`} className="banner bad">{i.path}: {i.message}</p>)}
-        {warnings.map((i, k) => <p key={`w${k}`} className="note">{i.path}: {i.message}</p>)}
         {errors.length === 0 && warnings.length === 0 && <p className="muted">Sin problemas.</p>}
+        {errors.map((i, k) => <p key={`e${k}`} className="issue error">{i.path}: {i.message}</p>)}
+        {warnings.map((i, k) => <p key={`w${k}`} className="issue warning">{i.path}: {i.message}</p>)}
       </fieldset>
 
-      <div className="board-bar">
-        <button className="btn" disabled={!validation.ok || !isSaveable(draft) || blocked} onClick={() => onSave(draft)}>Guardar widget</button>
-        <button className="btn" onClick={onCancel}>Cancelar</button>
+      <div className="editor-actions">
+        <button className="btn" disabled={!canSave} onClick={() => onSave(draft)}>Guardar widget</button>
+        <button className="btn secondary" onClick={onCancel}>Cancelar</button>
       </div>
     </div>
   );
