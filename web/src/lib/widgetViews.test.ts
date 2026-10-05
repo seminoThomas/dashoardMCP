@@ -90,6 +90,18 @@ test("sesiones activas: resumen por estado y SLA en vez de una barra por sesión
   assert.deepEqual(table.rows.map((r) => r[3]), ["En tiempo", "En riesgo", "En tiempo"]);
 });
 
+test("SLA_BREACHED se muestra como Vencido", () => {
+  const s = (sla: string) => ({ session_id: "s", telefono: "x", etapa: "SERVICIO", sla, ultimo_evento_en: "2026-10-01T10:00:00-06:00" });
+  const v = toView("sessions-active", { items: [s("SLA_BREACHED"), s("SLA_OK"), s("SLA_WARNING")], total: 3, ventana_horas: 24 });
+  assert.ok(v.kind === "composite");
+  const table = v.parts.find((p) => p.kind === "table");
+  assert.ok(table && table.kind === "table");
+  assert.ok(table.rows.some((r) => r.includes("Vencido")));
+  assert.ok(!table.rows.some((r) => r.includes("Sla breached")));
+  assert.ok(table.rows.some((r) => r.includes("En tiempo")));
+  assert.ok(table.rows.some((r) => r.includes("En riesgo")));
+});
+
 test("tiempo de respuesta: métrica principal legible y el método como aclaración", () => {
   const v = toView("handoff-response", {
     tareas_analizadas: 2,
