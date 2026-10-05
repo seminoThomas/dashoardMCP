@@ -42,3 +42,54 @@ export const keySchema = z.discriminatedUnion("kind", [
 ]);
 export const rangeSchema = z.object({ kind: z.literal("relative"), days: z.number().int().min(1).max(90) });
 export const layoutSchema = z.object({ order: z.number().int().min(0), span: z.union([z.literal(1), z.literal(2)]) });
+
+const widgetId = z.string().regex(/^w_[0-9a-f]{8}$/);
+const boardId = z.string().regex(/^b_[0-9a-f]{8}$/);
+
+export const widgetInputSchema = z
+  .object({
+    id: widgetId.optional(),                       // el servidor asigna los faltantes
+    title: trimmed(LIMITS.maxTitleLen),
+    chart: chartTypeSchema,
+    range: rangeSchema,
+    key: keySchema,
+    sources: z.array(sourceSpecSchema).min(1).max(LIMITS.maxSourcesPerWidget),
+    layout: layoutSchema,
+  })
+  .superRefine((w, ctx) => {
+    const seen = new Set<string>();
+    w.sources.forEach((s, i) => {
+      if (seen.has(s.alias)) ctx.addIssue({ code: "custom", path: ["sources", i, "alias"], message: `alias duplicado: ${s.alias}` });
+      seen.add(s.alias);
+    });
+  });
+export const widgetSchema = widgetInputSchema.and(z.object({ id: widgetId }));   // widget ya guardado: id obligatorio
+
+export const boardInputSchema = z
+  .object({ name: trimmed(LIMITS.maxNameLen), widgets: z.array(widgetInputSchema).max(LIMITS.maxWidgetsPerBoard).default([]) })
+  .superRefine((b, ctx) => {
+    const seen = new Set<string>();
+    b.widgets.forEach((w, i) => {
+      if (w.id && seen.has(w.id)) ctx.addIssue({ code: "custom", path: ["widgets", i, "id"], message: `id de widget duplicado: ${w.id}` });
+      if (w.id) seen.add(w.id);
+    });
+  });
+export const boardSchema = z.object({
+  id: boardId, name: trimmed(LIMITS.maxNameLen), version: z.number().int().min(1),
+  createdAt: z.string(), updatedAt: z.string(),
+  widgets: z.array(widgetSchema).max(LIMITS.maxWidgetsPerBoard),
+});
+export const boardsFileSchema = z.object({ schemaVersion: z.literal(1), boards: z.array(boardSchema).max(LIMITS.maxBoards) });
+
+export type ChartType = z.infer<typeof chartTypeSchema>;
+export type AggName = z.infer<typeof aggSchema>;
+export type GrainName = z.infer<typeof grainSchema>;
+export type MeasureSpec = z.infer<typeof measureSpecSchema>;
+export type SourceSpec = z.infer<typeof sourceSpecSchema>;
+export type WidgetKey = z.infer<typeof keySchema>;
+export type WidgetInput = z.infer<typeof widgetInputSchema>;
+export type WidgetConfig = z.infer<typeof widgetSchema>;
+export type BoardInput = z.infer<typeof boardInputSchema>;
+export type Board = z.infer<typeof boardSchema>;
+export type BoardsFile = z.infer<typeof boardsFileSchema>;
+export type BoardSummary = { id: string; name: string; version: number; updatedAt: string; widgetCount: number };

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { keySchema, measureSpecSchema, sourceSpecSchema } from "./boardSchema.js";
+import { keySchema, measureSpecSchema, sourceSpecSchema, boardInputSchema, boardsFileSchema } from "./boardSchema.js";
 
 const baseSource = { alias: "a", tool: "obs__errors_list", rowSet: "data.errores", measures: [{ path: "x", agg: "count" }] };
 const src = (over: Record<string, unknown> = {}) => ({ ...baseSource, ...over });
@@ -61,4 +61,67 @@ test("keySchema discriminated union", () => {
   assert.equal(keySchema.safeParse({ kind: "dimension", by: "intencion" }).success, true);
   assert.equal(keySchema.safeParse({ kind: "time", grain: "month" }).success, false);
   assert.equal(keySchema.safeParse({ kind: "dimension", by: "" }).success, false);
+});
+
+const validSource = (alias: string) => ({ alias, tool: "obs__metrics_funnel", args: {}, rowSet: "data", measures: [{ path: "sesiones_totales", agg: "sum" }] });
+const validWidget = (over: Record<string, unknown> = {}) => ({
+  title: "W", chart: "line", range: { kind: "relative", days: 7 }, key: { kind: "time", grain: "day" },
+  sources: [validSource("a")], layout: { order: 0, span: 1 }, ...over,
+});
+
+test("boardInputSchema: tablero mínimo y widget sin id", () => {
+  assert.equal(boardInputSchema.safeParse({ name: "Operación", widgets: [] }).success, true);
+  const r = boardInputSchema.safeParse({ name: "X", widgets: [validWidget({ sources: [validSource("a"), validSource("b")] })] });
+  assert.equal(r.success, true);
+  if (r.success) assert.equal(r.data.widgets[0].id, undefined);
+});
+
+test("widget con 7 fuentes falla en sources", () => {
+  const sources = Array.from({ length: 7 }, (_, i) => validSource(`s${i}`));
+  const r = boardInputSchema.safeParse({ name: "X", widgets: [validWidget({ sources })] });
+  assert.equal(r.success, false);
+  if (!r.success) assert.ok(r.error.issues.some((i) => i.path.slice(0, 3).join(".") === "widgets.0.sources"));
+});
+
+test("alias duplicado", () => {
+  const r = boardInputSchema.safeParse({ name: "X", widgets: [validWidget({ sources: [validSource("a"), validSource("a")] })] });
+  assert.equal(r.success, false);
+  if (!r.success) assert.ok(r.error.issues.some((i) => i.message === "alias duplicado: a"));
+});
+
+test("name hace trim y vacío falla", () => {
+  const ok = boardInputSchema.safeParse({ name: "  Op  ", widgets: [] });
+  assert.equal(ok.success, true);
+  if (ok.success) assert.equal(ok.data.name, "Op");
+  const bad = boardInputSchema.safeParse({ name: "", widgets: [] });
+  assert.equal(bad.success, false);
+  if (!bad.success) assert.equal(bad.error.issues[0].path[0], "name");
+});
+
+test("chart inválido y 51 widgets", () => {
+  assert.equal(boardInputSchema.safeParse({ name: "X", widgets: [validWidget({ chart: "area" })] }).success, false);
+  assert.equal(boardInputSchema.safeParse({ name: "X", widgets: Array.from({ length: 51 }, () => validWidget()) }).success, false);
+});
+
+test("range days y layout span fuera de rango", () => {
+  assert.equal(boardInputSchema.safeParse({ name: "X", widgets: [validWidget({ range: { kind: "relative", days: 0 } })] }).success, false);
+  assert.equal(boardInputSchema.safeParse({ name: "X", widgets: [validWidget({ range: { kind: "relative", days: 91 } })] }).success, false);
+  assert.equal(boardInputSchema.safeParse({ name: "X", widgets: [validWidget({ layout: { order: 0, span: 3 } })] }).success, false);
+});
+
+test("id de widget duplicado", () => {
+  const w = () => validWidget({ id: "w_0000000a" });
+  const r = boardInputSchema.safeParse({ name: "X", widgets: [w(), w()] });
+  assert.equal(r.success, false);
+  if (!r.success) assert.ok(r.error.issues.some((i) => i.message === "id de widget duplicado: w_0000000a"));
+});
+
+test("boardsFileSchema: versión, board completo y widget sin id", () => {
+  assert.equal(boardsFileSchema.safeParse({ schemaVersion: 2, boards: [] }).success, false);
+  assert.equal(boardsFileSchema.safeParse({ schemaVersion: 1, boards: [{ id: "x" }] }).success, false);
+  const iso = "2026-10-01T00:00:00.000Z";
+  const board = { id: "b_8f2a91c3", name: "Operación", version: 1, createdAt: iso, updatedAt: iso, widgets: [{ ...validWidget(), id: "w_91c3aa20" }] };
+  assert.equal(boardsFileSchema.safeParse({ schemaVersion: 1, boards: [board] }).success, true);
+  const withoutId = { ...board, widgets: [validWidget()] };
+  assert.equal(boardsFileSchema.safeParse({ schemaVersion: 1, boards: [withoutId] }).success, false);
 });
