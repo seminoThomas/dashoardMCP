@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { flattenRows, getByPath, toNumber } from "./flatten";
+import { flattenRows, getByPath, toNumber, unpivotRows } from "./flatten";
 import { extractRowSets, type Column, type RowSet } from "./rowSets";
 import { handoffRateSchema } from "./pipelineFixtures";
 
@@ -64,4 +64,21 @@ test("toNumber", () => {
   assert.equal(toNumber(Infinity), null);
   assert.equal(toNumber(null), null);
   assert.equal(toNumber(7), 7);
+});
+
+test("numericString convierte montos string y null", () => {
+  const rowSet = rs({ path: "data.items", columns: [c("amount", { unit: "mxn", numericString: true })] });
+  const result = { data: { items: [{ amount: "1234.50" }, { amount: "abc" }, { amount: null }] } };
+  assert.deepEqual(flattenRows(result, rowSet), [{ amount: 1234.5 }, { amount: null }, { amount: null }]);
+});
+
+test("unpivotRows despivota un record", () => {
+  const cols = [c("sesiones_totales", { unit: "count", label: "Sesiones totales" }), c("leads_identificados", { unit: "count", label: "Leads identificados" }), c("tasa_lead_a_registro_pct", { unit: "pct", label: "Tasa" })];
+  const row = { sesiones_totales: 100, leads_identificados: 40, tasa_lead_a_registro_pct: "50" };
+  assert.deepEqual(unpivotRows(row, cols, ["sesiones_totales", "leads_identificados"]), [
+    { metrica: "Sesiones totales", valor: 100, unidad: "count" },
+    { metrica: "Leads identificados", valor: 40, unidad: "count" },
+  ]);
+  assert.deepEqual(unpivotRows(row, cols, ["inexistente"]), [{ metrica: "Inexistente", valor: null, unidad: null }]);
+  assert.deepEqual(unpivotRows(row, cols, ["tasa_lead_a_registro_pct"]), [{ metrica: "Tasa", valor: 50, unidad: "pct" }]);
 });
