@@ -92,6 +92,35 @@ export function createApp(deps: AppDeps): Hono {
     }
   });
 
+  app.get("/api/boards/:id", async (c) => {
+    if (!deps.boards) return unavailable(c);
+    try { const board = await deps.boards.get(c.req.param("id")); return board ? c.json({ board }) : c.json({ error: "board_not_found" }, 404); }
+    catch (err) { return storeError(c, err); }
+  });
+  app.put("/api/boards/:id", async (c) => {
+    if (!deps.boards) return unavailable(c);
+    const body = await readJson(c);
+    if (!body.ok) return body.res;
+    if (typeof body.json !== "object" || body.json === null || Array.isArray(body.json)) return c.json({ error: "invalid_body", message: "(raíz): se esperaba un objeto" }, 400);
+    const { baseVersion, ...rest } = body.json as Record<string, unknown>;
+    if (!Number.isInteger(baseVersion) || (baseVersion as number) < 1) return c.json({ error: "invalid_body", message: "baseVersion: debe ser un entero ≥ 1" }, 400);
+    const parsed = boardInputSchema.safeParse(rest);
+    if (!parsed.success) return c.json({ error: "invalid_body", message: firstIssue(parsed.error) }, 400);
+    const bad = await writeToolIn(parsed.data);
+    if (bad) return c.json({ error: "invalid_body", message: `La tool ${bad} no es de solo lectura` }, 400);
+    try {
+      const r = await deps.boards.update(c.req.param("id"), parsed.data, baseVersion as number);
+      if (r.status === "not_found") return c.json({ error: "board_not_found" }, 404);
+      if (r.status === "conflict") return c.json({ error: "version_conflict", board: r.board }, 409);
+      return c.json({ board: r.board });
+    } catch (err) { return storeError(c, err); }
+  });
+  app.delete("/api/boards/:id", async (c) => {
+    if (!deps.boards) return unavailable(c);
+    try { return (await deps.boards.remove(c.req.param("id"))) ? c.json({ deleted: true }) : c.json({ error: "board_not_found" }, 404); }
+    catch (err) { return storeError(c, err); }
+  });
+
   app.get("/api/tools", async (c) => {
     try {
       return jsonRedacted(c, await deps.tools.getCatalog());

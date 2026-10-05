@@ -142,3 +142,86 @@ test("POST args demasiado grandes → 400 y message contiene args", async () => 
   assert.equal(res.status, 400);
   assert.ok(((await res.json()) as { message: string }).message.includes("args"));
 });
+
+const put = (app: ReturnType<typeof setup>["app"], id: string, body: unknown) =>
+  app.request(`/api/boards/${id}`, { method: "PUT", headers: { "content-type": "application/json", ...auth }, body: JSON.stringify(body) });
+const del = (app: ReturnType<typeof setup>["app"], id: string) => app.request(`/api/boards/${id}`, { method: "DELETE", headers: auth });
+
+async function newBoard(app: ReturnType<typeof setup>["app"]): Promise<{ id: string; version: number }> {
+  const res = await post(app, "/api/boards", boardBody());
+  return ((await res.json()) as { board: { id: string; version: number } }).board;
+}
+
+test("GET por id: 404 y 200", async () => {
+  const { app } = setup();
+  assert.equal((await app.request("/api/boards/b_deadbeef", { headers: auth })).status, 404);
+  const b = await newBoard(app);
+  const res = await app.request(`/api/boards/${b.id}`, { headers: auth });
+  assert.equal(res.status, 200);
+  assert.equal(((await res.json()) as { board: { id: string } }).board.id, b.id);
+});
+
+test("PUT con baseVersion correcta sube la versión", async () => {
+  const { app } = setup();
+  const b = await newBoard(app);
+  const res = await put(app, b.id, { ...boardBody({ name: "B" }), baseVersion: 1 });
+  assert.equal(res.status, 200);
+  assert.equal(((await res.json()) as { board: { version: number; name: string } }).board.version, 2);
+});
+
+test("PUT con versión vieja → 409 y no cambia", async () => {
+  const { app } = setup();
+  const b = await newBoard(app);
+  await put(app, b.id, { ...boardBody({ name: "v2" }), baseVersion: 1 });
+  await put(app, b.id, { ...boardBody({ name: "v3" }), baseVersion: 2 });
+  const conflict = await put(app, b.id, { ...boardBody({ name: "viejo" }), baseVersion: 2 });
+  assert.equal(conflict.status, 409);
+  const body = (await conflict.json()) as { error: string; board: { version: number } };
+  assert.equal(body.error, "version_conflict");
+  assert.equal(body.board.version, 3);
+  assert.equal(((await (await app.request(`/api/boards/${b.id}`, { headers: auth })).json()) as { board: { name: string } }).board.name, "v3");
+});
+
+test("PUT a id inexistente → 404", async () => {
+  const { app } = setup();
+  assert.equal((await put(app, "b_deadbeef", { ...boardBody(), baseVersion: 1 })).status, 404);
+});
+
+test("PUT valida baseVersion, body, tamaño y tools de escritura", async () => {
+  const { app } = setup();
+  const b = await newBoard(app);
+  for (const baseVersion of [undefined, 0, "1"]) {
+    const res = await put(app, b.id, { ...boardBody(), baseVersion });
+    assert.equal(res.status, 400, String(baseVersion));
+    assert.ok(((await res.json()) as { message: string }).message.startsWith("baseVersion:"));
+  }
+  const badBody = await put(app, b.id, { name: "", widgets: [], baseVersion: 1 });
+  assert.equal(badBody.status, 400);
+  assert.ok(((await badBody.json()) as { message: string }).message.startsWith("name:"));
+  const big = await app.request(`/api/boards/${b.id}`, { method: "PUT", headers: { "content-type": "application/json", ...auth }, body: "x".repeat(300_000) });
+  assert.equal(big.status, 413);
+  const write = await put(app, b.id, { ...boardBody({ widgets: [widget({ sources: [src("a", "handoff__handoffs_create", "data", [{ path: "x", agg: "count" }])] })] }), baseVersion: 1 });
+  assert.equal(write.status, 400);
+});
+
+test("DELETE borra sin versión y 404 si no existe", async () => {
+  const { app } = setup();
+  const b = await newBoard(app);
+  const res = await del(app, b.id);
+  assert.equal(res.status, 200);
+  assert.equal(((await res.json()) as { deleted: boolean }).deleted, true);
+  assert.equal((await app.request(`/api/boards/${b.id}`, { headers: auth })).status, 404);
+  assert.equal((await del(app, "b_deadbeef")).status, 404);
+});
+
+test("store que falla en update/remove → 500 storage_error", async () => {
+  const throwing: BoardStore = {
+    list: async () => [], get: async () => null, create: async () => { throw new Error("x"); },
+    update: async () => { throw new Error("EIO /ruta/secreta"); }, remove: async () => { throw new Error("EIO /ruta/secreta"); },
+  };
+  const { app } = setup({ boards: throwing });
+  assert.equal((await put(app, "b_11111111", { ...boardBody(), baseVersion: 1 })).status, 500);
+  const res = await del(app, "b_11111111");
+  assert.equal(res.status, 500);
+  assert.ok(!(await res.text()).includes("/ruta/secreta"));
+});
