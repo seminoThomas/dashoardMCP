@@ -23,3 +23,28 @@ export function bucketTime(value: unknown, grain: Grain): string | null {
   const monday = new Date(t - ((new Date(t).getUTCDay() + 6) % 7) * DAY);
   return ymd(monday.getUTCFullYear(), monday.getUTCMonth() + 1, monday.getUTCDate());
 }
+
+const MONTH_DAY = (date: string) => { const [, m, d] = date.split("-"); return `${d}/${m}`; };
+export function formatBucket(bucket: string, grain: Grain): string {
+  const [date, hh] = bucket.split("T");
+  const base = MONTH_DAY(date);
+  return grain === "hour" ? `${base} ${hh}:00` : grain === "week" ? `Sem ${base}` : base;
+}
+export function nextBucket(key: string, grain: Grain): string {
+  const [date, hh] = key.split("T");
+  const [y, m, d] = date.split("-").map(Number);
+  if (grain === "hour") {
+    const h = Number(hh) + 1;
+    if (h < 24) return `${date}T${pad(h)}`;
+    const t = new Date(Date.UTC(y, m - 1, d) + DAY);
+    return `${ymd(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate())}T00`;
+  }
+  const t = new Date(Date.UTC(y, m - 1, d) + (grain === "week" ? 7 : 1) * DAY);
+  return ymd(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate());
+}
+/** Todas las llaves entre first y last (inclusive) o null si superan `max` (no se rellena). */
+export function fillBucketRange(first: string, last: string, grain: Grain, max: number): string[] | null {
+  const out: string[] = [];
+  for (let k = first; k <= last; k = nextBucket(k, grain)) { out.push(k); if (out.length > max) return null; }
+  return out;
+}

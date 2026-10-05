@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bucketTime, grainRank, isFinerThan } from "./timeBuckets";
+import { bucketTime, fillBucketRange, formatBucket, grainRank, isFinerThan, nextBucket } from "./timeBuckets";
 
 test("bucketTime usa el reloj local del string (no convierte a UTC)", () => {
   assert.equal(bucketTime("2026-10-01T23:30:00-06:00", "day"), "2026-10-01");
@@ -31,4 +31,23 @@ test("grainRank e isFinerThan", () => {
   assert.equal(isFinerThan("day", "day"), false);
   assert.equal(isFinerThan("week", "day"), false);
   assert.equal(isFinerThan("hour", undefined), false);
+});
+
+test("formatBucket", () => {
+  assert.equal(formatBucket("2026-10-02T14", "hour"), "02/10 14:00");
+  assert.equal(formatBucket("2026-10-02", "day"), "02/10");
+  assert.equal(formatBucket("2026-09-28", "week"), "Sem 28/09");
+});
+
+test("nextBucket", () => {
+  assert.equal(nextBucket("2026-10-31", "day"), "2026-11-01");
+  assert.equal(nextBucket("2026-12-31", "day"), "2027-01-01");
+  assert.equal(nextBucket("2026-10-01T23", "hour"), "2026-10-02T00");
+  assert.equal(nextBucket("2026-09-28", "week"), "2026-10-05");
+});
+
+test("fillBucketRange", () => {
+  assert.equal(fillBucketRange("2026-10-01", "2026-10-04", "day", 400)!.length, 4);
+  assert.equal(fillBucketRange("2020-01-01", "2026-10-01", "day", 400), null);
+  assert.equal(fillBucketRange("2026-10-02T22", "2026-10-03T01", "hour", 400)!.length, 4);
 });
