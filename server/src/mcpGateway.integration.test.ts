@@ -89,3 +89,12 @@ test("listTools con llave incorrecta lanza", async () => {
   const bad = createMcpGateway({ url: `http://127.0.0.1:${MCP_PORT}/mcp`, key: "incorrecta" });
   await assert.rejects(() => bad.listTools());
 });
+
+test("integración: outputSchema con x-rows visible y callTool ok (TCT-03)", async () => {
+  const tools = await gateway().listTools();
+  const t = tools.find((x) => x.name === "conversations__sessions_active");
+  assert.ok(t?.outputSchema, "conversations__sessions_active sin outputSchema");
+  assert.ok(JSON.stringify(t!.outputSchema).includes('"x-rows"'), "outputSchema sin x-rows");
+  const result = await gateway().callTool("conversations__sessions_active", {});
+  assert.equal(result.ok, true);
+});
