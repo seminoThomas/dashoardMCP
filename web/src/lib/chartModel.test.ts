@@ -83,3 +83,78 @@ test("warnings del join van primero", () => {
     assert.equal(m.warnings[1].code, "truncated_keys");
   }
 });
+
+const dimrows = (n: number) => Array.from({ length: n }, (_, i) => ({ key: `c${i}`, values: { s: n - i } }));
+
+test("torta agrupa en Otros (serie aditiva)", () => {
+  const t = jt({ keyKind: "dimension", keyLabel: "x", grain: undefined, rows: dimrows(12), series: [ser("s")] });
+  const m = buildChartModel(t, "pie");
+  assert.equal(m.kind, "pie");
+  if (m.kind === "pie") {
+    assert.equal(m.data.length, 8);
+    assert.equal(m.data.at(-1)!.name, "Otros");
+    const rest = m.data.at(-1)!.value;
+    assert.equal(rest, 5 + 4 + 3 + 2 + 1);
+    const w = m.warnings.find((x) => x.code === "others_grouped")!;
+    assert.equal(w.severity, "info");
+    assert.equal(w.message, 'Se agruparon 5 categorías menores en "Otros".');
+  }
+});
+
+test("torta ignora null/0/negativos y ordena desc; unit de la 1.ª serie", () => {
+  const t = jt({
+    keyKind: "dimension", keyLabel: "x", grain: undefined,
+    rows: [{ key: "a", values: { s: 5 } }, { key: "b", values: { s: null } }, { key: "c", values: { s: 0 } }, { key: "d", values: { s: 3 } }, { key: "e", values: { s: -1 } }],
+    series: [ser("s", { unit: "count" })],
+  });
+  const m = buildChartModel(t, "pie");
+  if (m.kind === "pie") {
+    assert.deepEqual(m.data, [{ name: "a", value: 5 }, { name: "d", value: 3 }]);
+    assert.equal(m.unit, "count");
+  }
+  const empty = jt({ keyKind: "dimension", keyLabel: "x", grain: undefined, rows: [{ key: "a", values: { s: null } }], series: [ser("s")] });
+  assert.deepEqual(buildChartModel(empty, "pie").kind, "empty");
+});
+
+test("torta con 2 series avisa y usa la primera", () => {
+  const t = jt({ keyKind: "dimension", keyLabel: "x", grain: undefined, rows: [{ key: "a", values: { s: 5, t: 9 } }], series: [ser("s"), ser("t")] });
+  const m = buildChartModel(t, "pie");
+  if (m.kind === "pie") {
+    assert.deepEqual(m.data, [{ name: "a", value: 5 }]);
+    assert.equal(m.warnings.find((x) => x.code === "pie_first_series_only")!.message, "La torta solo usa la primera serie.");
+  }
+});
+
+test("R-37: torta no aditiva no suma Otros y usa truncated_keys", () => {
+  const t = jt({ keyKind: "dimension", keyLabel: "x", grain: undefined, rows: dimrows(12), series: [ser("s", { additive: false })] });
+  const m = buildChartModel(t, "pie");
+  if (m.kind === "pie") {
+    assert.equal(m.data.length, 8);
+    assert.ok(!m.data.some((d) => d.name === "Otros"));
+    assert.equal(m.warnings.find((x) => x.code === "truncated_keys")!.severity, "warn");
+    assert.equal(m.warnings.find((x) => x.code === "truncated_keys")!.message, "Se muestran las primeras 8 de 12 categorías.");
+  }
+});
+
+test("maxPieSlices configurable", () => {
+  const t = jt({ keyKind: "dimension", keyLabel: "x", grain: undefined, rows: dimrows(5), series: [ser("s")] });
+  const m = buildChartModel(t, "pie", { maxPieSlices: 3 });
+  if (m.kind === "pie") assert.equal(m.data.length, 3);
+});
+
+test("tabla recorta a maxTableRows con nulls intactos", () => {
+  const rows = Array.from({ length: 600 }, (_, i) => ({ key: `c${i}`, values: { s: i % 2 === 0 ? null : i } }));
+  const t = jt({ keyKind: "dimension", keyLabel: "x", grain: undefined, rows, series: [ser("s", { unit: "count" })] });
+  const m = buildChartModel(t, "table");
+  if (m.kind === "table") {
+    assert.equal(m.rows.length, 500);
+    assert.equal(m.truncated, true);
+    assert.deepEqual(m.columns[0], { key: "x", label: "x" });
+    assert.equal(m.columns[1].key, "s");
+    assert.equal(m.rows[0].s, null);
+    assert.equal(m.rows[1].s, 1);
+  }
+  const small = jt({ keyKind: "dimension", keyLabel: "x", grain: undefined, rows: dimrows(10), series: [ser("s")] });
+  const ms = buildChartModel(small, "table");
+  if (ms.kind === "table") assert.equal(ms.truncated, false);
+});
