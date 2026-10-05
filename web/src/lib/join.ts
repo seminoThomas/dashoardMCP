@@ -58,6 +58,21 @@ export function outerJoin(inputs: JoinInput[], opts: JoinOpts): JoinedTable {
     }
     return { key, values };
   });
-  // (avisos de la regla 5: se implementan en L3-14)
-  return { keyKind: opts.keyKind, keyLabel: opts.keyLabel, ...(opts.grain ? { grain: opts.grain } : {}), rows, series, warnings };
+  const push = (code: WarningCode, severity: Warning["severity"], message: string, source?: string) =>
+    warnings.push({ code, severity, message, ...(source ? { source } : {}) });
+  for (const i of inputs) if (!i.hasKey) push("source_no_dimension", "warn", `La fuente ${i.alias} no tiene la dimensión "${opts.keyLabel}": no aporta datos al cruce.`, i.alias);
+  for (const i of inputs) if (i.partial) push("partial_sample", "warn", `La fuente ${i.alias} devolvió una muestra parcial: los números pueden estar incompletos.`, i.alias);
+  const withKeys = withKey.filter((i) => i.keys.length > 0);
+  if (withKeys.length >= 2) {
+    const inter = withKeys.map((i) => new Set(i.keys)).reduce((a, b) => new Set([...a].filter((x) => b.has(x))));
+    if (inter.size === 0) push("no_overlap", "warn", `Las fuentes no tienen ${opts.keyKind === "time" ? "ningún intervalo" : "ninguna categoría"} en común.`);
+  }
+  if (opts.keyKind === "time" && new Set(withKey.map((i) => i.tz ?? "cdmx")).size > 1)
+    push("tz_mismatch", "warn", "Las fuentes usan husos distintos (UTC y CDMX): los días pueden estar desfasados hasta 6 h.");
+  const units = [...new Set(series.map((s) => s.unit).filter((u): u is Unit => !!u))];
+  if (units.length === 2) push("mixed_units", "info", `Las series usan unidades distintas (${units[0]} y ${units[1]}): se dibujan en ejes separados.`);
+  if (units.length >= 3) push("mixed_units", "warn", `Hay más de dos unidades distintas (${units.join(", ")}): solo se dibujan dos ejes.`);
+  for (const s of series) if (s.approx && !s.additive) push("approx_agg", "info", `La serie "${s.label}" es un promedio simple de tasas/percentiles: es aproximada.`, s.alias);
+  const sorted = [...warnings.filter((x) => x.severity === "warn"), ...warnings.filter((x) => x.severity === "info")];
+  return { keyKind: opts.keyKind, keyLabel: opts.keyLabel, ...(opts.grain ? { grain: opts.grain } : {}), rows, series, warnings: sorted };
 }

@@ -74,3 +74,75 @@ test("hasKey:false no aporta llaves y sus series van null", () => {
   assert.deepEqual(t.rows.map((r) => r.key), ["2026-10-01"]);
   assert.equal(t.rows[0].values["b__v"], null);
 });
+
+const ser = (alias: string, path: string, over: Record<string, unknown> = {}) => ({ key: `${alias}__${path}`, alias, path, label: path, additive: true, ...over });
+
+test("source_no_dimension con texto exacto", () => {
+  const A = inp("a", [["x", { v: 1 }]]);
+  const B = inp("b", [], { hasKey: false, series: [ser("b", "v")] });
+  const w = outerJoin([A, B], { keyKind: "dimension", keyLabel: "día" }).warnings.find((x) => x.code === "source_no_dimension")!;
+  assert.equal(w.severity, "warn");
+  assert.equal(w.source, "b");
+  assert.equal(w.message, 'La fuente b no tiene la dimensión "día": no aporta datos al cruce.');
+});
+
+test("partial_sample con texto exacto", () => {
+  const A = inp("a", [["x", { v: 1 }]], { partial: true });
+  const w = outerJoin([A], { keyKind: "dimension", keyLabel: "x" }).warnings.find((x) => x.code === "partial_sample")!;
+  assert.equal(w.severity, "warn");
+  assert.equal(w.source, "a");
+  assert.equal(w.message, "La fuente a devolvió una muestra parcial: los números pueden estar incompletos.");
+});
+
+test("no_overlap en dimensión y tiempo; intersección de todas; una sola no avisa", () => {
+  const A = inp("a", [["x", { v: 1 }]]);
+  const B = inp("b", [["y", { v: 1 }]]);
+  const t = outerJoin([A, B], { keyKind: "dimension", keyLabel: "categoría" });
+  assert.equal(t.rows.length, 2);
+  assert.equal(t.warnings.find((w) => w.code === "no_overlap")!.message, "Las fuentes no tienen ninguna categoría en común.");
+  const tA = inp("a", [["2026-10-01", { v: 1 }]]);
+  const tB = inp("b", [["2026-10-05", { v: 1 }]]);
+  assert.equal(outerJoin([tA, tB], opts()).warnings.find((w) => w.code === "no_overlap")!.message, "Las fuentes no tienen ningún intervalo en común.");
+  const A2 = inp("a", [["x", { v: 1 }]]), B2 = inp("b", [["x", { v: 2 }]]), C2 = inp("c", [["y", { v: 3 }]]);
+  assert.ok(outerJoin([A2, B2, C2], { keyKind: "dimension", keyLabel: "x" }).warnings.some((w) => w.code === "no_overlap"));
+  assert.ok(!outerJoin([A2], { keyKind: "dimension", keyLabel: "x" }).warnings.some((w) => w.code === "no_overlap"));
+});
+
+test("tz_mismatch", () => {
+  const A = inp("a", [["2026-10-01", { v: 1 }]], { tz: "cdmx" });
+  const B = inp("b", [["2026-10-01", { v: 1 }]], { tz: "utc" });
+  assert.ok(outerJoin([A, B], opts()).warnings.some((w) => w.code === "tz_mismatch" && w.severity === "warn"));
+  const C = inp("c", [["2026-10-01", { v: 1 }]]);
+  assert.ok(!outerJoin([A, C], opts()).warnings.some((w) => w.code === "tz_mismatch"));
+  assert.ok(!outerJoin([A, C], { keyKind: "dimension", keyLabel: "x" }).warnings.some((w) => w.code === "tz_mismatch"));
+});
+
+test("mixed_units: 2 info, 3 warn, sin unidad no cuenta", () => {
+  const A = inp("a", [["x", { v: 1 }]], { series: [ser("a", "v", { unit: "pct" })] });
+  const B = inp("b", [["x", { v: 2 }]], { series: [ser("b", "v", { unit: "count" })] });
+  const w2 = outerJoin([A, B], { keyKind: "dimension", keyLabel: "x" }).warnings.find((w) => w.code === "mixed_units")!;
+  assert.equal(w2.severity, "info");
+  assert.equal(w2.message, "Las series usan unidades distintas (pct y count): se dibujan en ejes separados.");
+  const C = inp("c", [["x", { v: 3 }]], { series: [ser("c", "v", { unit: "ms" })] });
+  const w3 = outerJoin([A, B, C], { keyKind: "dimension", keyLabel: "x" }).warnings.find((w) => w.code === "mixed_units")!;
+  assert.equal(w3.severity, "warn");
+  assert.equal(w3.message, "Hay más de dos unidades distintas (pct, count, ms): solo se dibujan dos ejes.");
+  const D = inp("d", [["x", { v: 4 }]], { series: [ser("d", "v")] });
+  assert.equal(outerJoin([A, D], { keyKind: "dimension", keyLabel: "x" }).warnings.filter((w) => w.code === "mixed_units").length, 0);
+});
+
+test("approx_agg", () => {
+  const A = inp("a", [["x", { v: 1 }]], { series: [ser("a", "v", { label: "Tasa", additive: false, approx: true })] });
+  const w = outerJoin([A], { keyKind: "dimension", keyLabel: "x" }).warnings.find((x) => x.code === "approx_agg")!;
+  assert.equal(w.severity, "info");
+  assert.equal(w.source, "a");
+  assert.equal(w.message, 'La serie "Tasa" es un promedio simple de tasas/percentiles: es aproximada.');
+});
+
+test("orden: warn antes que info", () => {
+  const A = inp("a", [["x", { v: 1 }]], { partial: true, series: [ser("a", "v", { label: "Tasa", additive: false, approx: true })] });
+  const ws = outerJoin([A], { keyKind: "dimension", keyLabel: "x" }).warnings;
+  const iW = ws.findIndex((w) => w.severity === "warn");
+  const iI = ws.findIndex((w) => w.severity === "info");
+  assert.ok(iW >= 0 && iI > iW);
+});
