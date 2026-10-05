@@ -1,0 +1,101 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createMemoryBoardStore, makeStore, Mutex } from "./boardStore.js";
+import type { BoardInput } from "./boardSchema.js";
+
+const boardInput = (over: Record<string, unknown> = {}): BoardInput => ({ name: "A", widgets: [], ...over } as unknown as BoardInput);
+const widgetIn = (over: Record<string, unknown> = {}) => ({ title: "W", chart: "line", range: { kind: "relative", days: 7 }, key: { kind: "time", grain: "day" }, sources: [], layout: { order: 0, span: 1 }, ...over });
+
+test("crear y leer", async () => {
+  const store = createMemoryBoardStore({ now: () => 1_790_000_000_000 });
+  const b = await store.create(boardInput({ name: "A" }));
+  assert.equal(b.version, 1);
+  assert.match(b.id, /^b_[0-9a-f]{8}$/);
+  assert.equal(b.createdAt, b.updatedAt);
+  assert.deepEqual(await store.get(b.id), b);
+});
+
+test("update sube versión y updatedAt", async () => {
+  let t = 1_790_000_000_000;
+  const store = createMemoryBoardStore({ now: () => (t += 1000) });
+  const b = await store.create(boardInput({ name: "A" }));
+  const r = await store.update(b.id, boardInput({ name: "B" }), 1);
+  assert.equal(r.status, "ok");
+  if (r.status === "ok") {
+    assert.equal(r.board.version, 2);
+    assert.equal(r.board.name, "B");
+    assert.notEqual(r.board.updatedAt, b.updatedAt);
+  }
+});
+
+test("conflicto de versión no cambia el almacenado", async () => {
+  const store = createMemoryBoardStore({ now: () => 1_790_000_000_000 });
+  const b = await store.create(boardInput({ name: "A" }));
+  await store.update(b.id, boardInput({ name: "B" }), 1);
+  const r = await store.update(b.id, boardInput({ name: "C" }), 1);
+  assert.equal(r.status, "conflict");
+  if (r.status === "conflict") assert.equal(r.board.version, 2);
+  assert.equal((await store.get(b.id))!.name, "B");
+});
+
+test("not_found y remove", async () => {
+  const store = createMemoryBoardStore();
+  assert.deepEqual(await store.update("b_00000000", boardInput(), 1), { status: "not_found" });
+  assert.equal(await store.remove("b_00000000"), false);
+  const b = await store.create(boardInput());
+  assert.equal(await store.remove(b.id), true);
+  assert.equal(await store.get(b.id), null);
+});
+
+test("ids de widget: se asignan los faltantes y se conservan los presentes", async () => {
+  const store = createMemoryBoardStore();
+  const b = await store.create(boardInput({ widgets: [widgetIn(), widgetIn(), widgetIn({ id: "w_0000000f" })] }));
+  assert.match(b.widgets[0].id, /^w_[0-9a-f]{8}$/);
+  assert.match(b.widgets[1].id, /^w_[0-9a-f]{8}$/);
+  assert.notEqual(b.widgets[0].id, b.widgets[1].id);
+  assert.equal(b.widgets[2].id, "w_0000000f");
+});
+
+test("límite de 100 tableros", async () => {
+  const store = createMemoryBoardStore();
+  for (let i = 0; i < 100; i++) await store.create(boardInput({ name: `B${i}` }));
+  await assert.rejects(() => store.create(boardInput({ name: "101" })), { message: "limit:boards" });
+});
+
+test("list ordena por updatedAt desc y name asc", async () => {
+  let t = 1_790_000_000_000;
+  const store = createMemoryBoardStore({ now: () => (t += 1000) });
+  await store.create(boardInput({ name: "B" }));
+  await store.create(boardInput({ name: "A" }));
+  assert.deepEqual((await store.list()).map((b) => b.name), ["A", "B"]);
+  const fixed = createMemoryBoardStore({ now: () => 1_790_000_000_000 });
+  const b = await fixed.create(boardInput({ name: "X" }));
+  assert.deepEqual(await fixed.list(), [{ id: b.id, name: "X", version: 1, updatedAt: b.updatedAt, widgetCount: 0 }]);
+});
+
+test("las lecturas devuelven copias", async () => {
+  const store = createMemoryBoardStore();
+  const b = await store.create(boardInput({ name: "A" }));
+  const got = (await store.get(b.id))!;
+  got.name = "MUTADO";
+  assert.equal((await store.get(b.id))!.name, "A");
+  const list = await store.list();
+  list[0].name = "MUTADO";
+  assert.equal((await store.list())[0].name, "A");
+});
+
+test("Mutex: una tarea que rechaza no rompe la cola", async () => {
+  const m = new Mutex();
+  await assert.rejects(() => m.run(async () => { throw new Error("boom"); }));
+  assert.equal(await m.run(async () => 42), 42);
+});
+
+test("makeStore con persist que falla no avanza el estado", async () => {
+  let fail = true;
+  const store = makeStore({ schemaVersion: 1, boards: [] }, async () => { if (fail) throw new Error("EIO"); });
+  await assert.rejects(() => store.create(boardInput({ name: "A" })));
+  assert.deepEqual(await store.list(), []);
+  fail = false;
+  const b = await store.create(boardInput({ name: "A" }));
+  assert.equal(b.name, "A");
+});
