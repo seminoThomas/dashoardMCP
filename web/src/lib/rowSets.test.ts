@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { extractRowSets } from "./rowSets";
-import { arrN, envSchema, handoffRateSchema, mapN, measureN, objN, opaqueSchema, sessionsActiveSchema } from "./pipelineFixtures";
+import { allowedAggs, contractState, extractPartialFlags, extractRowSets, readRequiresOneOf, resolveKeyColumn, type Column, type RowSet } from "./rowSets";
+import { arrN, envSchema, handoffRateSchema, mapN, measureN, objN, opaqueSchema, recN, sessionsActiveSchema } from "./pipelineFixtures";
 import { humanizeKey } from "./format";
 
 test("array items: 1 row set, 3 columnas y PII", () => {
@@ -108,4 +108,58 @@ test("profundidad > 6 no se extrae", () => {
   let inner: Record<string, unknown> = arrN("deep", "Deep", { x: measureN("count") });
   for (let i = 0; i < 7; i++) inner = objN({ [`n${i}`]: inner });
   assert.deepEqual(extractRowSets(envSchema(inner)), []);
+});
+
+test("contractState", () => {
+  assert.deepEqual(contractState({ readOnly: false, outputSchema: { type: "object" } }), { buildable: false, reason: "write", message: "No es de solo lectura" });
+  assert.deepEqual(contractState({ readOnly: true }), { buildable: false, reason: "no_contract", message: "Esta tool aún no declara contrato" });
+  assert.deepEqual(contractState({ readOnly: true, outputSchema: opaqueSchema }), { buildable: false, reason: "opaque", message: "Sin contrato de datos todavía" });
+  assert.deepEqual(contractState({ readOnly: true, outputSchema: envSchema(objN({})) }), { buildable: false, reason: "no_rowsets", message: "No expone filas para graficar" });
+  assert.deepEqual(contractState({ readOnly: true, outputSchema: handoffRateSchema }), { buildable: true });
+});
+
+const c = (path: string, over: Partial<Column> = {}): Column => ({ path, name: path.split(".").pop()!, label: path, role: null, additive: true, numericString: false, pii: false, ...over });
+const rs = (over: Partial<RowSet> = {}): RowSet => ({ id: "r", label: "R", path: "data", kind: "array", columns: [], ...over });
+
+test("allowedAggs", () => {
+  assert.deepEqual(allowedAggs(c("m", { role: "measure", additive: true })), ["sum", "avg", "min", "max", "count"]);
+  assert.deepEqual(allowedAggs(c("m", { role: "measure", additive: false })), ["avg", "min", "max", "count"]);
+  assert.deepEqual(allowedAggs(c("d", { role: "dimension" })), ["count", "count_distinct"]);
+  assert.deepEqual(allowedAggs(c("t", { role: "time" })), ["count", "count_distinct"]);
+  assert.deepEqual(allowedAggs(c("n", { role: null })), []);
+});
+
+test("extractPartialFlags con polaridades y orden", () => {
+  const flag = (when?: unknown) => ({ anyOf: [{ type: "boolean" }, { type: "null" }], "x-flag": "partial", ...(when !== undefined ? { "x-partial-when": when } : {}) });
+  const s = envSchema(recN("r", "R", {
+    pagina_completa: { anyOf: [{ type: "boolean" }, { type: "null" }], "x-flag": "partial", "x-partial-when": false },
+    next_cursor: { anyOf: [{ type: "string" }, { type: "null" }], "x-flag": "partial", "x-partial-when": "non-null" },
+    muestra: objN({ parcial: flag() }),
+  }));
+  assert.deepEqual(extractPartialFlags(s), [
+    { path: "pagina_completa", when: false },
+    { path: "next_cursor", when: "non-null" },
+    { path: "muestra.parcial", when: true },
+  ]);
+});
+
+test("extractPartialFlags en arrays usa []", () => {
+  const flag = { anyOf: [{ type: "boolean" }, { type: "null" }], "x-flag": "partial" };
+  const s = envSchema(objN({ respuesta_por_mensaje: arrN("x", "X", { muestra: objN({ parcial: flag }) }) }));
+  assert.deepEqual(extractPartialFlags(s), [{ path: "respuesta_por_mensaje[].muestra.parcial", when: true }]);
+});
+
+test("readRequiresOneOf", () => {
+  assert.deepEqual(readRequiresOneOf({ type: "object", properties: {}, "x-requires-one-of": [["session_id", "phone"]] }), [["session_id", "phone"]]);
+  assert.deepEqual(readRequiresOneOf({ type: "object", properties: {} }), []);
+});
+
+test("resolveKeyColumn", () => {
+  const map = rs({ kind: "map", keyColumn: c("dia", { role: "time", grain: "day" }), columns: [] });
+  assert.equal(resolveKeyColumn(map, "time", {}), map.keyColumn);
+  const arr = rs({ columns: [c("a", { role: "dimension" }), c("inicio", { role: "time" })] });
+  assert.equal(resolveKeyColumn(arr, "time", {})!.name, "inicio");
+  assert.equal(resolveKeyColumn(arr, "time", { keyPath: "a" })!.name, "a");
+  assert.equal(resolveKeyColumn(arr, "dimension", { by: "a" })!.name, "a");
+  assert.equal(resolveKeyColumn(arr, "dimension", { by: "zzz" }), undefined);
 });

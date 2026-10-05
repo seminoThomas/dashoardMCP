@@ -120,3 +120,60 @@ export function extractRowSets(schema: Json | undefined): RowSet[] {
   visit(data, ["data"], 0, out, new Set());
   return out;
 }
+
+export type ContractState =
+  | { buildable: true }
+  | { buildable: false; reason: "write" | "no_contract" | "opaque" | "no_rowsets"; message: string };
+export function contractState(info: { readOnly: boolean; outputSchema?: Record<string, unknown> }): ContractState {
+  if (!info.readOnly) return { buildable: false, reason: "write", message: "No es de solo lectura" };
+  if (!info.outputSchema) return { buildable: false, reason: "no_contract", message: "Esta tool aún no declara contrato" };
+  if (info.outputSchema["x-shape"] === "opaque") return { buildable: false, reason: "opaque", message: "Sin contrato de datos todavía" };
+  let sets: RowSet[] = [];
+  try { sets = extractRowSets(info.outputSchema); } catch { /* contrato roto: no graficable */ }
+  return sets.length ? { buildable: true } : { buildable: false, reason: "no_rowsets", message: "No expone filas para graficar" };
+}
+export function readRequiresOneOf(schema: Record<string, unknown> | undefined): string[][] {
+  const v = unwrap(schema)?.["x-requires-one-of"];
+  return Array.isArray(v) ? (v as unknown[]).filter(Array.isArray).map((g) => (g as unknown[]).map(String)) : [];
+}
+export function allowedAggs(col: Column): AggName[] {
+  if (col.role === "measure") return col.additive ? ["sum", "avg", "min", "max", "count"] : ["avg", "min", "max", "count"];
+  if (col.role === "dimension" || col.role === "time") return ["count", "count_distinct"];
+  return [];
+}
+export function resolveKeyColumn(rs: RowSet, keyKind: "time" | "dimension", opts: { keyPath?: string; by?: string }): Column | undefined {
+  const all = rs.keyColumn ? [rs.keyColumn, ...rs.columns] : rs.columns;
+  if (opts.keyPath) return all.find((c) => c.path === opts.keyPath);
+  if (keyKind === "time") return rs.keyColumn?.role === "time" ? rs.keyColumn : rs.columns.find((c) => c.role === "time");
+  return all.find((c) => c.name === opts.by);
+}
+
+function walkFlags(node: Json, prefix: string, out: PartialFlag[]): void {
+  if (node["x-flag"] === "partial") {
+    const raw = node["x-partial-when"];
+    const when = raw === false || raw === "non-null" ? raw : true;
+    out.push({ path: prefix, when });
+    return;
+  }
+  if (isObj(node.properties)) {
+    for (const [k, raw] of Object.entries(node.properties)) {
+      const c = unwrap(raw);
+      if (c) walkFlags(c, prefix ? `${prefix}.${k}` : k, out);
+    }
+    return;
+  }
+  if (typeOf(node) === "array" && isObj(node.items)) {
+    const item = unwrap(node.items);
+    if (item) walkFlags(item, `${prefix}[]`, out);
+  }
+  // mapas (additionalProperties + x-key): no se descienden
+}
+export function extractPartialFlags(schema: Json | undefined): PartialFlag[] {
+  const root = unwrap(schema);
+  if (!root) return [];
+  const data = unwrap(isObj(root.properties) ? root.properties.data : undefined);
+  if (!data) return [];
+  const out: PartialFlag[] = [];
+  walkFlags(data, "", out);
+  return out;
+}
