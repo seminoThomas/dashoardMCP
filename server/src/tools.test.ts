@@ -85,3 +85,23 @@ test("parseToolResult: respuesta vacía es error", () => {
   assert.equal(parseToolResult({}).ok, false);
   assert.equal(parseToolResult({ content: [] }).ok, false);
 });
+
+test("parseToolResult: prefiere structuredContent sobre el texto", () => {
+  const r = parseToolResult({ structuredContent: { ok: true, data: { n: 1 }, trace_id: "t" }, content: [{ type: "text", text: "NO-JSON" }] });
+  assert.deepEqual(r, { ok: true, data: { n: 1 }, trace_id: "t" });
+});
+
+test("parseToolResult: isError fuerza ok:false con structuredContent", () => {
+  const r = parseToolResult({ isError: true, structuredContent: { ok: true, data: {} }, content: [] });
+  assert.equal(r.ok, false);
+});
+
+test("parseToolResult: structuredContent sin ok cae al texto", () => {
+  const r = parseToolResult({ structuredContent: { foo: 1 }, content: [{ type: "text", text: '{"ok":true,"data":{}}' }] });
+  assert.deepEqual(r, { ok: true, data: {} });
+});
+
+test("parseToolResult: structuredContent array se ignora", () => {
+  const r = parseToolResult({ structuredContent: [1, 2], content: [{ type: "text", text: '{"ok":true}' }] });
+  assert.deepEqual(r, { ok: true });
+});

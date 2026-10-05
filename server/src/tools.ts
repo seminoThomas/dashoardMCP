@@ -43,10 +43,15 @@ export function toToolInfo(tool: McpTool): ToolInfo {
   };
 }
 
-type McpCallResult = { content?: { type: string; text?: string }[]; isError?: boolean };
+type McpCallResult = { content?: { type: string; text?: string }[]; structuredContent?: unknown; isError?: boolean };
 
-/** Convierte la respuesta de `tools/call` (texto JSON con el envelope de n8n) en un ToolResult. */
+const isEnvelope = (v: unknown): v is ToolResult => isPlainObject(v) && typeof (v as { ok?: unknown }).ok === "boolean";
+
+/** Convierte la respuesta de `tools/call` (structuredContent o texto JSON con el envelope de n8n) en un ToolResult. */
 export function parseToolResult(res: McpCallResult): ToolResult {
+  if (isEnvelope(res.structuredContent)) {
+    return res.isError ? { ...res.structuredContent, ok: false } : res.structuredContent;
+  }
   const text = res.content?.find((c) => c.type === "text")?.text;
   if (text === undefined) return { ok: false, error: "Respuesta vacía del MCP" };
   try {
