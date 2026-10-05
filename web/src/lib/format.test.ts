@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { formatDuration, formatMoney, formatNumber, formatValue, humanizeKey } from "./format";
+import { formatByUnit, formatDuration, formatMoney, formatNumber, formatValue, humanizeKey } from "./format";
 
 test("humanizeKey: snake_case a texto legible, con diccionario para claves conocidas", () => {
   assert.equal(humanizeKey("sesiones_totales"), "Sesiones totales");
@@ -35,4 +35,19 @@ test("formatValue: vacíos, booleanos, porcentajes y objetos", () => {
   assert.equal(formatValue(34208019, "tiempo_respuesta_promedio_ms"), "9.5 h");
   assert.equal(formatValue({ MXN: 65 }), "MXN: 65");
   assert.equal(formatValue([]), "—");
+});
+
+test("formatByUnit", () => {
+  assert.equal(formatByUnit(15, "pct"), "15%");
+  assert.equal(formatByUnit(2.5, "s"), "2.5 s");
+  assert.equal(formatByUnit(null, "mxn"), "—");
+  assert.equal(formatByUnit(1_500_000, "mxn"), "$1.5 M");
+  assert.equal(formatByUnit(undefined), "—");
+  assert.equal(formatByUnit(NaN), "—");
+  assert.equal(formatByUnit(Infinity), "—");
+  assert.equal(formatByUnit(3, "count"), "3");
+  assert.equal(formatByUnit(3, "score"), "3");
+  assert.equal(formatByUnit(3), "3");
+  assert.equal(formatByUnit(500, "ms"), "500 ms");
+  assert.equal(formatByUnit(1.5, "h"), "1.5 h");
 });

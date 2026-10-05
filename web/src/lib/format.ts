@@ -1,5 +1,7 @@
 // Formateo para humanos: las respuestas del MCP vienen en snake_case, en ms y con montos crudos.
 
+import type { Unit } from "./rowSets";
+
 const LABELS: Record<string, string> = {
   tasa_lead_a_registro_pct: "Tasa lead → registro",
   tasa_registro_a_cotizacion_pct: "Tasa registro → cotización",
@@ -44,6 +46,18 @@ export function formatDuration(ms: number): string {
   if (ms < 86_400_000) return `${num(1).format(ms / 3_600_000)} h`;
   const days = ms / 86_400_000;
   return `${num(1).format(days)} ${days === 1 ? "día" : "días"}`;
+}
+
+export function formatByUnit(value: number | null | undefined, unit?: Unit): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  switch (unit) {
+    case "pct": return `${formatNumber(value)}%`;
+    case "mxn": return formatMoney(value);
+    case "ms": return formatDuration(value);
+    case "s": return formatDuration(value * 1_000);
+    case "h": return formatDuration(value * 3_600_000);
+    default: return formatNumber(value);   // count / score / sin unidad
+  }
 }
 
 export function formatValue(v: unknown, key = ""): string {
