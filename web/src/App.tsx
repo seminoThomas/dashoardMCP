@@ -92,7 +92,7 @@ export function App() {
           <ErrorBoundary name="Catálogo">{visited.has("catalog") && catalog && <CatalogView catalog={catalog} />}</ErrorBoundary>
         </div>
         <div hidden={tab !== "data"}>
-          <ErrorBoundary name="Datos">{visited.has("data") && catalog && <DataView catalog={catalog} />}</ErrorBoundary>
+          <ErrorBoundary name="Datos">{visited.has("data") && catalog && <DataView catalog={catalog} active={tab === "data"} />}</ErrorBoundary>
         </div>
         <div hidden={tab !== "chat"}>
           <ErrorBoundary name="Chat IA">{visited.has("chat") && <ChatView />}</ErrorBoundary>

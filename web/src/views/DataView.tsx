@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BoardsView } from "../components/BoardsView";
 import { WidgetBody } from "../components/WidgetBody";
 import { api } from "../lib/api";
+import { readSub, writeSub, type Sub } from "../lib/dataSub";
 import { humanizeKey } from "../lib/format";
 import type { Catalog, ToolResult } from "../lib/types";
 import { toView } from "../lib/widgetViews";
@@ -86,26 +88,42 @@ function WidgetCard({ widget, catalog, days }: { widget: Widget; catalog: Catalo
   );
 }
 
-export function DataView({ catalog }: { catalog: Catalog }) {
+export function DataView({ catalog, active = true }: { catalog: Catalog; active?: boolean }) {
   const [days, setDays] = useState(7);
+  const [sub, setSub] = useState<Sub>(() => readSub(storage()));
   const widgets = useMemo(() => WIDGETS, []);
+  const changeSub = (next: Sub) => { setSub(next); writeSub(storage(), next); };
   return (
     <>
-      <div className="filters">
-        <label className="muted" htmlFor="range" style={{ alignSelf: "center" }}>
-          Rango
-        </label>
-        <select id="range" value={days} onChange={(e) => setDays(Number(e.target.value))}>
-          <option value={1}>Últimas 24 h</option>
-          <option value={7}>Últimos 7 días</option>
-          <option value={30}>Últimos 30 días</option>
-        </select>
+      <div className="subnav" role="tablist">
+        <button role="tab" aria-selected={sub === "widgets"} onClick={() => changeSub("widgets")}>Widgets fijos</button>
+        <button role="tab" aria-selected={sub === "boards"} onClick={() => changeSub("boards")}>Mis tableros</button>
       </div>
-      <div className="widgets">
-        {widgets.map((w) => (
-          <WidgetCard key={w.id} widget={w} catalog={catalog} days={days} />
-        ))}
-      </div>
+      {sub === "widgets" ? (
+        <>
+          <div className="filters">
+            <label className="muted" htmlFor="range" style={{ alignSelf: "center" }}>
+              Rango
+            </label>
+            <select id="range" value={days} onChange={(e) => setDays(Number(e.target.value))}>
+              <option value={1}>Últimas 24 h</option>
+              <option value={7}>Últimos 7 días</option>
+              <option value={30}>Últimos 30 días</option>
+            </select>
+          </div>
+          <div className="widgets">
+            {widgets.map((w) => (
+              <WidgetCard key={w.id} widget={w} catalog={catalog} days={days} />
+            ))}
+          </div>
+        </>
+      ) : (
+        <BoardsView catalog={catalog} active={active && sub === "boards"} />
+      )}
     </>
   );
+}
+
+function storage(): Storage | undefined {
+  try { return globalThis.localStorage; } catch { return undefined; }
 }
