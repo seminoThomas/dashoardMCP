@@ -3,6 +3,7 @@ export type ToolInfo = {
   domain: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  outputSchema?: Record<string, unknown>;
   readOnly: boolean;
   async: boolean;
 };
@@ -20,10 +21,13 @@ type McpTool = {
   name: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
+  outputSchema?: unknown;
   annotations?: { readOnlyHint?: boolean };
 };
 
 const ASYNC_MARKER = "Operación asíncrona";
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 export function toToolInfo(tool: McpTool): ToolInfo {
   const description = tool.description ?? "";
@@ -32,6 +36,7 @@ export function toToolInfo(tool: McpTool): ToolInfo {
     domain: tool.name.includes("__") ? tool.name.split("__")[0] : "otros",
     description,
     inputSchema: tool.inputSchema ?? { type: "object", properties: {} },
+    ...(isPlainObject(tool.outputSchema) ? { outputSchema: tool.outputSchema } : {}),
     // Sin annotations (o readOnlyHint distinto de true) la tool cuenta como escritura.
     readOnly: tool.annotations?.readOnlyHint === true,
     async: description.includes(ASYNC_MARKER),

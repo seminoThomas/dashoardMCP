@@ -34,6 +34,29 @@ test("toToolInfo: nombre sin separador cae al dominio 'otros'", () => {
   assert.equal(toToolInfo({ name: "suelta" }).domain, "otros");
 });
 
+test("toToolInfo: copia outputSchema si es objeto plano", () => {
+  const outputSchema = { type: "object", properties: { data: { "x-rows": { id: "funnel", label: "Embudo" } } } };
+  const info = toToolInfo({
+    name: "obs__metrics_funnel", description: "d", inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true }, outputSchema,
+  });
+  assert.deepEqual(info.outputSchema, outputSchema);
+  assert.equal(info.readOnly, true);
+});
+
+test("toToolInfo: MCP viejo sin outputSchema no trae la clave", () => {
+  const info = toToolInfo({ name: "crm__owners_list", description: "d" });
+  assert.equal(Object.hasOwn(info, "outputSchema"), false);
+  assert.deepEqual(info.inputSchema, { type: "object", properties: {} });
+});
+
+test("toToolInfo: outputSchema no plano se ignora", () => {
+  for (const bad of ["texto", [1], null]) {
+    const info = toToolInfo({ name: "x__y", description: "d", outputSchema: bad });
+    assert.equal(Object.hasOwn(info, "outputSchema"), false, JSON.stringify(bad));
+  }
+});
+
 test("parseToolResult: parsea el JSON que envía el MCP", () => {
   const r = parseToolResult({
     content: [{ type: "text", text: JSON.stringify({ ok: true, data: { n: 1 }, trace_id: "t1", took_ms: 12 }) }],
