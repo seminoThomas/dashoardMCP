@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addSource, emptyWidget, isSaveable, nextAlias, removeSource } from "./widgetDraft";
-import type { RowSet } from "./rowSets";
+import { addSource, defaultKeyFor, emptyWidget, isSaveable, keyColumnsFor, nextAlias, removeMeasure, removeSource, setMeasure } from "./widgetDraft";
+import type { Column, RowSet } from "./rowSets";
 import type { SourceSpec } from "./boardTypes";
+
+const col = (path: string, over: Partial<Column> = {}): Column => ({ path, name: path.split(".").pop()!, label: path, role: "measure", additive: true, numericString: false, pii: false, ...over });
 
 const src = (alias: string, measures: { path: string; agg: "sum" }[] = [{ path: "x", agg: "sum" }]): SourceSpec => ({ alias, tool: "t__t", args: {}, rowSet: "data", measures }) as unknown as SourceSpec;
 const rs = (over: Partial<RowSet> = {}): RowSet => ({ id: "r", label: "R", path: "data.items", kind: "array", columns: [], ...over });
@@ -37,4 +39,48 @@ test("isSaveable", () => {
   assert.equal(isSaveable({ ...emptyWidget(), title: "X", sources: [src("a", [])] }), false);
   assert.equal(isSaveable({ ...emptyWidget(), title: "  ", sources: [src("a")] }), false);
   assert.equal(isSaveable({ ...emptyWidget(), title: "X", sources: [] }), false);
+});
+
+test("setMeasure elige agregación permitida y edita sin duplicar", () => {
+  const s = src("a", []);
+  const pct = col("tasa_pct", { unit: "pct", additive: false, agg: "avg" });
+  assert.equal(setMeasure(s, pct).measures[0].agg, "avg");
+  assert.equal(setMeasure(s, pct, "sum").measures[0].agg, "avg");
+  const mxn = col("monto", { unit: "mxn" });
+  assert.equal(setMeasure(s, mxn).measures[0].agg, "sum");
+  const once = setMeasure(s, mxn, "avg");
+  const twice = setMeasure(once, mxn, "max");
+  assert.equal(twice.measures.length, 1);
+  assert.equal(twice.measures[0].agg, "max");
+});
+
+test("setMeasure con '*' y dimensiones", () => {
+  const s = src("a", []);
+  assert.deepEqual(setMeasure(s, col("*"), "count").measures[0], { path: "*", agg: "count" });
+  const dim = col("intencion", { role: "dimension" });
+  assert.equal(setMeasure(s, dim, "count_distinct").measures[0].agg, "count_distinct");
+  assert.equal(setMeasure(s, dim).measures[0].agg, "count");
+});
+
+test("removeMeasure", () => {
+  const s = src("a", [{ path: "x", agg: "sum" }, { path: "y", agg: "sum" }]);
+  assert.deepEqual(removeMeasure(s, "x").measures.map((m) => m.path), ["y"]);
+});
+
+test("defaultKeyFor respeta pii y grano", () => {
+  const mapTime = rs({ kind: "map", keyColumn: col("dia", { role: "time", grain: "day" }) });
+  assert.deepEqual(defaultKeyFor(mapTime), { kind: "time", grain: "day" });
+  const arrTime = rs({ columns: [col("inicio", { role: "time" })] });
+  assert.deepEqual(defaultKeyFor(arrTime), { kind: "time", grain: "day" });
+  const arrDim = rs({ columns: [col("etapa", { role: "dimension" })] });
+  assert.deepEqual(defaultKeyFor(arrDim), { kind: "dimension", by: "etapa" });
+  assert.equal(defaultKeyFor(rs({ columns: [col("telefono", { role: "dimension", pii: true })] })), null);
+  assert.equal(defaultKeyFor(rs()), null);
+});
+
+test("keyColumnsFor incluye keyColumn y excluye pii en dimensiones", () => {
+  const map = rs({ kind: "map", keyColumn: col("dia", { role: "time", grain: "day" }), columns: [col("inicio", { role: "time" })] });
+  assert.deepEqual(keyColumnsFor(map, "time").map((c) => c.path), ["dia", "inicio"]);
+  const arr = rs({ columns: [col("etapa", { role: "dimension" }), col("telefono", { role: "dimension", pii: true })] });
+  assert.deepEqual(keyColumnsFor(arr, "dimension").map((c) => c.path), ["etapa"]);
 });
