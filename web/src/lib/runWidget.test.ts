@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runWidget } from "./runWidget";
-import { catalogFor, errorsListSchema, handoffRateSchema, src, tool, widget } from "./pipelineFixtures";
+import { catalogFor, arrN, dim, envSchema, errorsListSchema, handoffRateSchema, measureN, objN, sentimentTrendSchema, src, tool, widget } from "./pipelineFixtures";
 import type { ToolResult } from "./types";
 
 const now = new Date("2026-10-02T15:04:05Z");
@@ -76,4 +76,87 @@ test("fetchedAt y orden de sources", async () => {
   const run = await runWidget(w, { catalog, callTool: call({ ok: true, data: {} }), now });
   assert.equal(run.fetchedAt, now.getTime());
   assert.deepEqual(run.sources.map((s) => s.alias), ["b", "a"]);
+});
+
+const porDia = { por_dia: { "2026-10-01": { sesiones: 20, tasa_pct: 15 }, "2026-09-29": { sesiones: 18, tasa_pct: 11.1 } } };
+
+test("una fuente falla y la otra dibuja", async () => {
+  const w = widget({ sources: [
+    src("a", "obs__metrics_handoff_rate", "data.por_dia", [{ path: "tasa_pct", agg: "avg" }]),
+    src("b", "obs__errors_list", "data.errores", [{ path: "*", agg: "count" }], { keyPath: "inicio" }),
+  ] });
+  const run = await runWidget(w, { catalog, callTool: async (name) => name === "obs__metrics_handoff_rate" ? { ok: true, data: porDia } : { ok: false, error: "timeout" }, now });
+  assert.equal(run.model.kind, "cartesian");
+  assert.equal(run.sources[1].state, "failed");
+  assert.ok(run.warnings.some((x) => x.message === "La fuente b falló: timeout"));
+  if (run.model.kind === "cartesian") assert.equal(run.model.series[0].label, "a · Tasa pct");
+});
+
+test("tiempo: orden ascendente y relleno de huecos", async () => {
+  const w = widget({ sources: [src("a", "obs__metrics_handoff_rate", "data.por_dia", [{ path: "tasa_pct", agg: "avg" }])] });
+  const run = await runWidget(w, { catalog, callTool: call({ ok: true, data: porDia }), now });
+  assert.equal(run.model.kind, "cartesian");
+  if (run.model.kind === "cartesian") {
+    assert.deepEqual(run.model.data.map((d) => d.x), ["29/09", "30/09", "01/10"]);
+    assert.equal(run.model.data[1]["a__tasa_pct"], null);
+  }
+});
+
+test("dimensión con null → (sin dato)", async () => {
+  const intents = envSchema(objN({ items: arrN("items", "Intenciones", { intencion: dim(), count: measureN("count") }) }));
+  const w = widget({ key: { kind: "dimension", by: "intencion" }, sources: [src("a", "conversations__intents_distribution", "data.items", [{ path: "count", agg: "sum" }])] });
+  const run = await runWidget(w, { catalog: catalogFor(tool("conversations__intents_distribution", intents)), callTool: call({ ok: true, data: { items: [{ intencion: null, count: 1 }, { intencion: "A", count: 2 }] } }), now });
+  assert.equal(run.model.kind, "cartesian");
+  if (run.model.kind === "cartesian") assert.ok(run.model.data.some((d) => d.x === "(sin dato)"));
+});
+
+test('count "*" usa la clave y etiqueta Filas', async () => {
+  const w = widget({ sources: [src("b", "obs__errors_list", "data.errores", [{ path: "*", agg: "count" }], { keyPath: "inicio" })] });
+  const run = await runWidget(w, { catalog, callTool: call({ ok: true, data: { errores: [{ inicio: "2026-10-01T10:00:00-06:00" }, { inicio: "2026-10-01T11:00:00-06:00" }] } }), now });
+  assert.equal(run.model.kind, "cartesian");
+  if (run.model.kind === "cartesian") assert.ok(run.model.series.some((s) => s.key === "b___" && s.label === "Filas"));
+});
+
+test("non_additive_agg y approx_agg", async () => {
+  const w = widget({ sources: [src("a", "obs__metrics_handoff_rate", "data.por_dia", [{ path: "tasa_pct", agg: "sum" }])] });
+  const run = await runWidget(w, { catalog, callTool: call({ ok: true, data: porDia }), now });
+  assert.ok(run.warnings.some((x) => x.code === "non_additive_agg" && x.message === 'La medida "Tasa pct" es una tasa: se usó promedio en lugar de suma.'));
+});
+
+test("dropped_no_key", async () => {
+  const w = widget({ sources: [src("b", "obs__errors_list", "data.errores", [{ path: "*", agg: "count" }], { keyPath: "inicio" })] });
+  const run = await runWidget(w, { catalog, callTool: call({ ok: true, data: { errores: [{ inicio: null }, { inicio: "2026-10-01T10:00:00" }] } }), now });
+  assert.ok(run.warnings.some((x) => x.code === "dropped_no_key" && x.message === "Se descartaron 1 filas de b sin día."));
+});
+
+test("grano más fino que la fuente: re-bucketiza y avisa", async () => {
+  const w = widget({ key: { kind: "time", grain: "hour" }, sources: [src("a", "obs__metrics_handoff_rate", "data.por_dia", [{ path: "tasa_pct", agg: "avg" }])] });
+  const run = await runWidget(w, { catalog, callTool: call({ ok: true, data: porDia }), now });
+  assert.ok(run.warnings.some((x) => x.code === "finer_than_source" && x.message === "La fuente a ya viene agrupada por día: no se puede abrir por hora."));
+  if (run.model.kind === "cartesian") assert.equal(run.model.data[0].x, "29/09");
+});
+
+test("utc_bucket_shift solo con offset local", async () => {
+  const cat = catalogFor(tool("handoff__handoffs_sentiment_trend", sentimentTrendSchema));
+  const w = widget({ sources: [src("c", "handoff__handoffs_sentiment_trend", "data.items", [{ path: "count", agg: "sum" }])] });
+  const withOffset = await runWidget(w, { catalog: cat, callTool: call({ ok: true, data: { items: [{ periodo: "2026-10-01T10:00:00-06:00", sentimiento: "x", count: 1 }] } }), now });
+  assert.ok(withOffset.warnings.some((x) => x.code === "utc_bucket_shift" && x.message === "La fuente c agrupa en UTC pero sus fechas llegan en hora de CDMX: el día puede estar corrido."));
+  const plain = await runWidget(w, { catalog: cat, callTool: call({ ok: true, data: { items: [{ periodo: "2026-10-01", sentimiento: "x", count: 1 }] } }), now });
+  assert.ok(!plain.warnings.some((x) => x.code === "utc_bucket_shift"));
+});
+
+test("fuente sin filas tras aplanar → empty", async () => {
+  const w = widget({ sources: [src("a", "obs__metrics_handoff_rate", "data.por_dia", [{ path: "tasa_pct", agg: "avg" }])] });
+  const run = await runWidget(w, { catalog, callTool: call({ ok: true, data: { por_dia: {} } }), now });
+  assert.equal(run.sources[0].state, "empty");
+  assert.ok(run.warnings.some((x) => x.code === "source_empty"));
+});
+
+test("partial por flag y por nombre", async () => {
+  const wf = widget({ sources: [src("b", "obs__errors_list", "data.errores", [{ path: "*", agg: "count" }], { keyPath: "inicio" })] });
+  const byFlag = await runWidget(wf, { catalog, callTool: call({ ok: true, data: { errores: [{ inicio: "2026-10-01T10:00:00" }], muestra: { parcial: true } } }), now });
+  assert.equal(byFlag.sources[0].partial, true);
+  const wa = widget({ sources: [src("a", "obs__metrics_handoff_rate", "data.por_dia", [{ path: "tasa_pct", agg: "avg" }])] });
+  const byName = await runWidget(wa, { catalog, callTool: call({ ok: true, data: { ...porDia, muestra: { parcial: true } } }), now });
+  assert.equal(byName.sources[0].partial, true);
 });
