@@ -1,7 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createMemoryBoardStore, makeStore, Mutex } from "./boardStore.js";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createMemoryBoardStore, makeStore, Mutex, openFileBoardStore } from "./boardStore.js";
 import type { BoardInput } from "./boardSchema.js";
+
+const tmp = () => mkdtemp(join(tmpdir(), "boards-"));
+const cleanup = (dir: string) => rm(dir, { recursive: true, force: true, maxRetries: 3 });
 
 const boardInput = (over: Record<string, unknown> = {}): BoardInput => ({ name: "A", widgets: [], ...over } as unknown as BoardInput);
 const widgetIn = (over: Record<string, unknown> = {}) => ({ title: "W", chart: "line", range: { kind: "relative", days: 7 }, key: { kind: "time", grain: "day" }, sources: [], layout: { order: 0, span: 1 }, ...over });
@@ -98,4 +105,69 @@ test("makeStore con persist que falla no avanza el estado", async () => {
   fail = false;
   const b = await store.create(boardInput({ name: "A" }));
   assert.equal(b.name, "A");
+});
+
+test("openFileBoardStore: archivo ausente arranca vacío sin crear archivo", async () => {
+  const dir = await tmp();
+  try {
+    const store = await openFileBoardStore({ dir });
+    assert.deepEqual(await store.list(), []);
+    assert.equal(existsSync(join(dir, "boards.json")), false);
+  } finally { await cleanup(dir); }
+});
+
+test("openFileBoardStore: JSON truncado se aparta con una línea de log", async () => {
+  const dir = await tmp();
+  try {
+    const raw = '{ "schemaVersion": 1, "boards": [ ';
+    await writeFile(join(dir, "boards.json"), raw, "utf8");
+    const logs: string[] = [];
+    const store = await openFileBoardStore({ dir, now: () => 123456789, log: (m) => logs.push(m) });
+    assert.deepEqual(await store.list(), []);
+    assert.equal(logs.length, 1);
+    assert.equal(logs[0], "[boards] boards.json inválido; movido a boards.corrupt-123456789.json y se arranca vacío");
+    assert.equal(await readFile(join(dir, "boards.corrupt-123456789.json"), "utf8"), raw);
+    assert.ok(!logs[0].includes("schemaVersion"));
+  } finally { await cleanup(dir); }
+});
+
+test("openFileBoardStore: esquema inválido o versión futura se apartan", async () => {
+  for (const bad of ['{"schemaVersion":1,"boards":[{"id":"x"}]}', '{"schemaVersion":2,"boards":[]}']) {
+    const dir = await tmp();
+    try {
+      await writeFile(join(dir, "boards.json"), bad, "utf8");
+      const logs: string[] = [];
+      const store = await openFileBoardStore({ dir, now: () => 1, log: (m) => logs.push(m) });
+      assert.deepEqual(await store.list(), []);
+      assert.equal(logs.length, 1, bad);
+    } finally { await cleanup(dir); }
+  }
+});
+
+test("openFileBoardStore: archivo válido previo se carga", async () => {
+  const dir = await tmp();
+  try {
+    const iso = "2026-10-01T00:00:00.000Z";
+    const file = { schemaVersion: 1, boards: [{ id: "b_8f2a91c3", name: "X", version: 1, createdAt: iso, updatedAt: iso, widgets: [] }] };
+    await writeFile(join(dir, "boards.json"), JSON.stringify(file), "utf8");
+    const store = await openFileBoardStore({ dir, log: () => undefined });
+    assert.deepEqual((await store.list()).map((b) => b.name), ["X"]);
+  } finally { await cleanup(dir); }
+});
+
+test("openFileBoardStore: si el rename de apartado falla con EIO, rechaza", async () => {
+  const dir = await tmp();
+  try {
+    await writeFile(join(dir, "boards.json"), "{bad", "utf8");
+    const eio = Object.assign(new Error("EIO"), { code: "EIO" });
+    await assert.rejects(() => openFileBoardStore({ dir, fs: { rename: async () => { throw eio; } }, log: () => undefined }));
+  } finally { await cleanup(dir); }
+});
+
+test("openFileBoardStore: dir inexistente arranca vacío", async () => {
+  const base = await tmp();
+  try {
+    const store = await openFileBoardStore({ dir: join(base, "sub", "deep"), log: () => undefined });
+    assert.deepEqual(await store.list(), []);
+  } finally { await cleanup(base); }
 });

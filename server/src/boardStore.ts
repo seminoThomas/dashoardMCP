@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { LIMITS, type Board, type BoardInput, type BoardSummary, type BoardsFile, type WidgetConfig } from "./boardSchema.js";
+import * as fsp from "node:fs/promises";
+import { join } from "node:path";
+import { LIMITS, boardsFileSchema, type Board, type BoardInput, type BoardSummary, type BoardsFile, type WidgetConfig } from "./boardSchema.js";
 
 export type UpdateResult = { status: "ok"; board: Board } | { status: "not_found" } | { status: "conflict"; board: Board };
 export interface BoardStore {
@@ -67,3 +69,48 @@ export function makeStore(initial: BoardsFile, persist: (next: BoardsFile) => Pr
   };
 }
 export const createMemoryBoardStore = (opts: StoreOpts = {}): BoardStore => makeStore({ schemaVersion: 1, boards: [] }, async () => undefined, opts);
+
+export type FsOps = {
+  readFile(p: string, enc: "utf8"): Promise<string>;
+  writeFile(p: string, data: string, enc: "utf8"): Promise<void>;
+  rename(from: string, to: string): Promise<void>;
+  copyFile(from: string, to: string): Promise<void>;
+  rm(p: string, o?: { force?: boolean }): Promise<void>;
+  mkdir(p: string, o: { recursive: true }): Promise<unknown>;
+};
+const defaultFs: FsOps = { readFile: (p, e) => fsp.readFile(p, e), writeFile: (p, d, e) => fsp.writeFile(p, d, e), rename: (a, b) => fsp.rename(a, b),
+  copyFile: (a, b) => fsp.copyFile(a, b), rm: (p, o) => fsp.rm(p, o), mkdir: (p, o) => fsp.mkdir(p, o) };
+const RETRY_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+export async function withRetry<T>(fn: () => Promise<T>, sleep: (ms: number) => Promise<void>, attempts = 5, baseMs = 20): Promise<T> {
+  for (let i = 0; ; i++) {
+    try { return await fn(); }
+    catch (err) {
+      const code = (err as NodeJS.ErrnoException).code ?? "";
+      if (i >= attempts - 1 || !RETRY_CODES.has(code)) throw err;
+      await sleep(baseMs * 2 ** i);          // 20, 40, 80, 160
+    }
+  }
+}
+export type FileStoreOpts = { dir: string; now?: () => number; fs?: Partial<FsOps>; sleep?: (ms: number) => Promise<void>; log?: (msg: string) => void };
+
+export async function openFileBoardStore(opts: FileStoreOpts): Promise<BoardStore> {
+  const fs: FsOps = { ...defaultFs, ...opts.fs };
+  const now = opts.now ?? Date.now;
+  const log = opts.log ?? ((m: string) => console.warn(m));
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const target = join(opts.dir, "boards.json");
+  let initial: BoardsFile = { schemaVersion: 1, boards: [] };
+  let raw: string | null = null;
+  try { raw = await fs.readFile(target, "utf8"); }
+  catch (err) { if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err; }
+  if (raw !== null) {
+    let valid = false;
+    try { const p = boardsFileSchema.safeParse(JSON.parse(raw)); if (p.success) { initial = p.data; valid = true; } } catch { /* JSON inválido */ }
+    if (!valid) {
+      const name = `boards.corrupt-${now()}.json`;
+      await withRetry(() => fs.rename(target, join(opts.dir, name)), sleep);    // si falla, rechaza: no se arranca pisando
+      log(`[boards] boards.json inválido; movido a ${name} y se arranca vacío`);
+    }
+  }
+  return makeStore(initial, async () => undefined /* L4-03 */, { now });
+}
