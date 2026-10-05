@@ -14,7 +14,7 @@ const tool = (name: string, readOnly: boolean): ToolInfo => ({
   async: false,
 });
 
-function setup(opts: { failList?: { v: boolean } } = {}) {
+function setup(opts: { failList?: { v: boolean }; readCacheTtlMs?: number; readCacheMax?: number; callTool?: McpGateway["callTool"] } = {}) {
   const calls: { name: string; args: Record<string, unknown> }[] = [];
   let listCount = 0;
   const gateway: McpGateway = {
@@ -25,12 +25,13 @@ function setup(opts: { failList?: { v: boolean } } = {}) {
     },
     async callTool(name, args): Promise<ToolResult> {
       calls.push({ name, args });
+      if (opts.callTool) return opts.callTool(name, args);
       return { ok: true, data: { name } };
     },
   };
   const clock = { t: 0 };
   const approvals = new ApprovalStore<{ chat: true }>({ ttlMs: 10_000, now: () => clock.t });
-  const service = new ToolService<{ chat: true }>({ gateway, approvals, now: () => clock.t, catalogTtlMs: 1000 });
+  const service = new ToolService<{ chat: true }>({ gateway, approvals, now: () => clock.t, catalogTtlMs: 1000, readCacheTtlMs: opts.readCacheTtlMs, readCacheMax: opts.readCacheMax });
   return { service, calls, clock, listCount: () => listCount };
 }
 
@@ -208,4 +209,72 @@ test("claimAndRun nunca usa la caché", async () => {
   const p2 = service.requestApproval("obs__metrics_funnel", { from: "A" });
   await service.claimAndRun(p2.id, p2.argsHash, "playground");
   assert.equal(calls.length, 2);
+});
+
+test("dedupe en vuelo: dos simultáneas comparten una llamada", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const { service, calls } = setup({ callTool: async () => { await gate; return { ok: true, data: {} }; } });
+  const p1 = service.call("obs__metrics_funnel", { from: "A" });
+  const p2 = service.call("obs__metrics_funnel", { from: "A" });
+  release();
+  await Promise.all([p1, p2]);
+  assert.equal(calls.length, 1);
+});
+
+test("ok:false no se cachea", async () => {
+  let n = 0;
+  const { service, calls } = setup({ callTool: async () => (++n === 1 ? { ok: false, error: "x" } : { ok: true, data: {} }) });
+  await service.call("obs__metrics_funnel", {});
+  await service.call("obs__metrics_funnel", {});
+  assert.equal(calls.length, 2);
+});
+
+test("TTL 0 desactiva la caché pero conserva el dedupe en vuelo", async () => {
+  const seq = setup({ readCacheTtlMs: 0 });
+  await seq.service.call("obs__metrics_funnel", {});
+  await seq.service.call("obs__metrics_funnel", {});
+  assert.equal(seq.calls.length, 2);
+
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const conc = setup({ readCacheTtlMs: 0, callTool: async () => { await gate; return { ok: true, data: {} }; } });
+  const p1 = conc.service.call("obs__metrics_funnel", {});
+  const p2 = conc.service.call("obs__metrics_funnel", {});
+  release();
+  await Promise.all([p1, p2]);
+  assert.equal(conc.calls.length, 1);
+});
+
+test("readCacheMax evicta la más antigua", async () => {
+  const { service, calls } = setup({ readCacheMax: 2 });
+  await service.call("obs__metrics_funnel", { k: 1 });
+  await service.call("obs__metrics_funnel", { k: 2 });
+  await service.call("obs__metrics_funnel", { k: 3 });
+  await service.call("obs__metrics_funnel", { k: 1 });
+  assert.equal(calls.length, 4);
+});
+
+test("callTool que rechaza limpia la entrada y propaga", async () => {
+  let n = 0;
+  const { service, calls } = setup({ callTool: async () => { if (++n === 1) throw new Error("boom"); return { ok: true, data: {} }; } });
+  await assert.rejects(() => service.call("obs__metrics_funnel", {}), /boom/);
+  const r = await service.call("obs__metrics_funnel", {});
+  assert.equal(r.status, "ok");
+  assert.equal(calls.length, 2);
+});
+
+test("entrada evictada en vuelo no borra una entrada nueva con la misma clave", async () => {
+  let releaseFirst!: () => void;
+  const firstGate = new Promise<void>((r) => { releaseFirst = r; });
+  let calls = 0;
+  const { service } = setup({ readCacheMax: 1, callTool: async () => { calls++; if (calls === 1) await firstGate; return { ok: true, data: { calls } }; } });
+  const pA = service.call("obs__metrics_funnel", { k: "A" });
+  await new Promise((r) => setTimeout(r, 5));
+  await service.call("obs__metrics_funnel", { k: "B" });
+  const pA2 = service.call("obs__metrics_funnel", { k: "A" });
+  releaseFirst();
+  await Promise.all([pA, pA2]);
+  await service.call("obs__metrics_funnel", { k: "A" });
+  assert.equal(calls, 3);
 });
