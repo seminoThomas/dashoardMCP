@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rename as realRename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMemoryBoardStore, makeStore, Mutex, openFileBoardStore } from "./boardStore.js";
@@ -242,5 +242,85 @@ test("JSON con indentación de 2 espacios", async () => {
     const text = await readFile(join(dir, "boards.json"), "utf8");
     assert.ok(text.includes('\n  "schemaVersion"'));
     assert.equal(text, JSON.stringify(JSON.parse(text), null, 2));
+  } finally { await cleanup(dir); }
+});
+
+const errno = (code: string) => Object.assign(new Error(code), { code });
+
+test("reintentos: EPERM dos veces y luego éxito", async () => {
+  const dir = await tmp();
+  try {
+    const sleeps: number[] = [];
+    let calls = 0;
+    const store = await openFileBoardStore({
+      dir, log: () => undefined, sleep: async (ms) => { sleeps.push(ms); },
+      fs: { rename: async (a, b) => { calls++; if (calls <= 2) throw errno("EPERM"); await realRename(a, b); } },
+    });
+    await store.create(boardInput({ name: "A" }));
+    assert.equal(calls, 3);
+    assert.deepEqual(sleeps, [20, 40]);
+  } finally { await cleanup(dir); }
+});
+
+test("reintentos: EBUSY siempre rechaza tras 5 intentos", async () => {
+  const dir = await tmp();
+  try {
+    const sleeps: number[] = [];
+    const store = await openFileBoardStore({ dir, log: () => undefined, sleep: async (ms) => { sleeps.push(ms); }, fs: { rename: async () => { throw errno("EBUSY"); } } });
+    await assert.rejects(() => store.create(boardInput({ name: "A" })));
+    assert.deepEqual(sleeps, [20, 40, 80, 160]);
+    assert.deepEqual(await store.list(), []);
+  } finally { await cleanup(dir); }
+});
+
+test("reintentos: EIO se intenta una sola vez", async () => {
+  const dir = await tmp();
+  try {
+    const sleeps: number[] = [];
+    let calls = 0;
+    const store = await openFileBoardStore({ dir, log: () => undefined, sleep: async (ms) => { sleeps.push(ms); }, fs: { rename: async () => { calls++; throw errno("EIO"); } } });
+    await assert.rejects(() => store.create(boardInput({ name: "A" })));
+    assert.equal(calls, 1);
+    assert.deepEqual(sleeps, []);
+  } finally { await cleanup(dir); }
+});
+
+test("la cola sobrevive a un fallo", async () => {
+  const dir = await tmp();
+  try {
+    let n = 0;
+    const store = await openFileBoardStore({ dir, log: () => undefined, sleep: async () => undefined, fs: { rename: async (a, b) => { if (n++ < 5) throw errno("EBUSY"); await realRename(a, b); } } });
+    await assert.rejects(() => store.create(boardInput({ name: "A" })));
+    await store.create(boardInput({ name: "B" }));
+    assert.deepEqual((await store.list()).map((b) => b.name), ["B"]);
+  } finally { await cleanup(dir); }
+});
+
+test("concurrencia: uno gana (version 2) y el otro da conflicto", async () => {
+  const dir = await tmp();
+  try {
+    const store = await openFileBoardStore({ dir, log: () => undefined });
+    const b = await store.create(boardInput({ name: "A" }));
+    const [r1, r2] = await Promise.all([
+      store.update(b.id, boardInput({ name: "X" }), 1),
+      store.update(b.id, boardInput({ name: "Y" }), 1),
+    ]);
+    assert.equal([r1.status, r2.status].filter((s) => s === "ok").length, 1);
+    assert.equal([r1.status, r2.status].filter((s) => s === "conflict").length, 1);
+    assert.equal((await store.get(b.id))!.version, 2);
+  } finally { await cleanup(dir); }
+});
+
+test("las lecturas no esperan al mutex", async () => {
+  const dir = await tmp();
+  try {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const store = await openFileBoardStore({ dir, log: () => undefined, fs: { rename: async () => { await gate; } } });
+    const creating = store.create(boardInput({ name: "A" }));
+    const l = await store.list();
+    assert.deepEqual(l, []);
+    release();
+    await creating;
   } finally { await cleanup(dir); }
 });
