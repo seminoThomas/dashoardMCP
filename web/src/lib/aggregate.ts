@@ -20,3 +20,31 @@ export function resolveAgg(col: Column | undefined, requested: AggName): { agg: 
   if (col && col.additive === false && requested === "sum") return { agg: "avg", warning: "non_additive_agg" };
   return { agg: requested };
 }
+
+export type Row = Record<string, unknown>;
+export function aggregateRows(
+  rows: Row[], keyOf: (row: Row) => string | null, measures: { path: string; agg: AggName }[],
+): { keys: string[]; values: Map<string, Record<string, number | null>>; dropped: number; multi: Record<string, boolean> } {
+  const groups = new Map<string, Row[]>();
+  let dropped = 0;
+  for (const r of rows) {
+    const k = keyOf(r);
+    if (k === null) { dropped++; continue; }
+    let g = groups.get(k);
+    if (!g) groups.set(k, (g = []));
+    g.push(r);
+  }
+  const values = new Map<string, Record<string, number | null>>();
+  const multi: Record<string, boolean> = {};
+  for (const [k, g] of groups) {
+    const out: Record<string, number | null> = {};
+    for (const m of measures) {
+      if (g.length > 1) multi[m.path] = true;
+      if (m.path === "*") { out[m.path] = m.agg === "count" ? g.length : null; continue; }
+      const colValues = g.map((r) => r[m.path]);
+      out[m.path] = m.agg === "count" ? colValues.filter(present).length : aggregateValues(colValues, m.agg);
+    }
+    values.set(k, out);
+  }
+  return { keys: [...groups.keys()], values, dropped, multi };
+}
