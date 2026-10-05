@@ -160,3 +160,52 @@ test("claimAndRun rechaza si la tool no está en el catálogo sin consumir la ap
   assert.deepEqual(result, { status: "rejected", reason: "unknown_tool" });
   assert.equal(calls.length, 0);
 });
+
+test("caché: segunda llamada idéntica dentro del TTL no vuelve al gateway", async () => {
+  const { service, calls, clock } = setup();
+  const r1 = await service.call("obs__metrics_funnel", { from: "A", to: "B" });
+  clock.t += 5000;
+  const r2 = await service.call("obs__metrics_funnel", { from: "A", to: "B" });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(r1, r2);
+});
+
+test("caché: expira el TTL a los 31 s", async () => {
+  const { service, calls, clock } = setup();
+  await service.call("obs__metrics_funnel", { from: "A", to: "B" });
+  clock.t += 31_000;
+  await service.call("obs__metrics_funnel", { from: "A", to: "B" });
+  assert.equal(calls.length, 2);
+});
+
+test("caché: args distintos no comparten", async () => {
+  const { service, calls } = setup();
+  await service.call("obs__metrics_funnel", { from: "A" });
+  await service.call("obs__metrics_funnel", { from: "B" });
+  assert.equal(calls.length, 2);
+});
+
+test("caché: el orden de claves no importa", async () => {
+  const { service, calls } = setup();
+  await service.call("obs__metrics_funnel", { b: 1, a: 2 });
+  await service.call("obs__metrics_funnel", { a: 2, b: 1 });
+  assert.equal(calls.length, 1);
+});
+
+test("caché: las escrituras no se ejecutan ni se cachean", async () => {
+  const { service, calls } = setup();
+  const a = await service.call("crm__tickets_create", { subject: "x" });
+  const b = await service.call("crm__tickets_create", { subject: "x" });
+  assert.equal(a.status, "approval_required");
+  assert.equal(b.status, "approval_required");
+  assert.equal(calls.length, 0);
+});
+
+test("claimAndRun nunca usa la caché", async () => {
+  const { service, calls } = setup();
+  const p1 = service.requestApproval("obs__metrics_funnel", { from: "A" });
+  await service.claimAndRun(p1.id, p1.argsHash, "playground");
+  const p2 = service.requestApproval("obs__metrics_funnel", { from: "A" });
+  await service.claimAndRun(p2.id, p2.argsHash, "playground");
+  assert.equal(calls.length, 2);
+});
