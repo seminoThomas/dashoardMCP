@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runWidget } from "./runWidget";
-import { catalogFor, arrN, dim, envSchema, errorsListSchema, handoffRateSchema, measureN, objN, sentimentTrendSchema, src, tool, widget } from "./pipelineFixtures";
+import { catalogFor, arrN, dim, envSchema, errorsListSchema, funnelSchema, handoffRateSchema, measureN, objN, sentimentTrendSchema, src, tool, widget } from "./pipelineFixtures";
 import type { ToolResult } from "./types";
 
 const now = new Date("2026-10-02T15:04:05Z");
@@ -159,4 +159,53 @@ test("partial por flag y por nombre", async () => {
   const wa = widget({ sources: [src("a", "obs__metrics_handoff_rate", "data.por_dia", [{ path: "tasa_pct", agg: "avg" }])] });
   const byName = await runWidget(wa, { catalog, callTool: call({ ok: true, data: { ...porDia, muestra: { parcial: true } } }), now });
   assert.equal(byName.sources[0].partial, true);
+});
+
+test("despivotar funnel: una sola serie valor", async () => {
+  const cat = catalogFor(tool("obs__metrics_funnel", funnelSchema));
+  const w = widget({ chart: "bar", key: { kind: "dimension", by: "metrica" }, sources: [src("a", "obs__metrics_funnel", "data", [{ path: "sesiones_totales", agg: "sum" }, { path: "leads_identificados", agg: "sum" }], { unpivot: true })] });
+  const run = await runWidget(w, { catalog: cat, callTool: call({ ok: true, data: { sesiones_totales: 100, leads_identificados: 40, tasa_lead_a_registro_pct: 50, nota: "x" } }), now });
+  assert.equal(run.model.kind, "cartesian");
+  if (run.model.kind === "cartesian") {
+    assert.deepEqual(run.model.data.map((d) => d.x), ["Sesiones totales", "Leads identificados"]);
+    assert.equal(run.model.series.length, 1);
+    assert.equal(run.model.series[0].key, "a__valor");
+    assert.equal(run.model.series[0].label, "Valor");
+    assert.equal(run.model.series[0].unit, "count");
+  }
+});
+
+test("unpivot con unidades distintas → serie sin unit", async () => {
+  const cat = catalogFor(tool("obs__metrics_funnel", funnelSchema));
+  const w = widget({ chart: "bar", key: { kind: "dimension", by: "metrica" }, sources: [src("a", "obs__metrics_funnel", "data", [{ path: "sesiones_totales", agg: "sum" }, { path: "tasa_lead_a_registro_pct", agg: "avg" }], { unpivot: true })] });
+  const run = await runWidget(w, { catalog: cat, callTool: call({ ok: true, data: { sesiones_totales: 100, tasa_lead_a_registro_pct: 50 } }), now });
+  if (run.model.kind === "cartesian") assert.ok(!("unit" in run.model.series[0]));
+});
+
+test("unpivot con llave de tiempo no aporta", async () => {
+  const cat = catalogFor(tool("obs__metrics_funnel", funnelSchema));
+  const w = widget({ key: { kind: "time", grain: "day" }, sources: [src("a", "obs__metrics_funnel", "data", [{ path: "sesiones_totales", agg: "sum" }], { unpivot: true })] });
+  const run = await runWidget(w, { catalog: cat, callTool: call({ ok: true, data: { sesiones_totales: 100 } }), now });
+  assert.ok(run.warnings.some((x) => x.code === "source_no_dimension" && x.source === "a"));
+});
+
+test("cruce de 3 fuentes con una parcial y una UTC", async () => {
+  const cat = catalogFor(tool("obs__metrics_handoff_rate", handoffRateSchema), tool("obs__errors_list", errorsListSchema), tool("handoff__handoffs_sentiment_trend", sentimentTrendSchema));
+  const w = widget({ sources: [
+    src("a", "obs__metrics_handoff_rate", "data.por_dia", [{ path: "tasa_pct", agg: "avg" }]),
+    src("b", "obs__errors_list", "data.errores", [{ path: "*", agg: "count" }], { keyPath: "inicio" }),
+    src("c", "handoff__handoffs_sentiment_trend", "data.items", [{ path: "count", agg: "sum" }]),
+  ] });
+  const run = await runWidget(w, { catalog: cat, callTool: async (name) => name === "obs__metrics_handoff_rate" ? { ok: true, data: porDia } : name === "obs__errors_list" ? { ok: true, data: { errores: [{ inicio: "2026-10-01T10:00:00" }], muestra: { parcial: true } } } : { ok: true, data: { items: [{ periodo: "2026-10-01", sentimiento: "x", count: 1 }] } }, now });
+  if (run.model.kind === "cartesian") assert.equal(run.model.series.length, 3);
+  assert.ok(run.warnings.some((x) => x.code === "partial_sample" && x.source === "b"));
+  assert.ok(run.warnings.some((x) => x.code === "tz_mismatch"));
+  assert.ok(run.warnings.some((x) => x.code === "mixed_units"));
+});
+
+test("sin offset no dispara utc_bucket_shift", async () => {
+  const cat = catalogFor(tool("handoff__handoffs_sentiment_trend", sentimentTrendSchema));
+  const w = widget({ sources: [src("c", "handoff__handoffs_sentiment_trend", "data.items", [{ path: "count", agg: "sum" }])] });
+  const run = await runWidget(w, { catalog: cat, callTool: call({ ok: true, data: { items: [{ periodo: "2026-10-01", sentimiento: "x", count: 1 }] } }), now });
+  assert.ok(!run.warnings.some((x) => x.code === "utc_bucket_shift"));
 });

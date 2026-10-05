@@ -1,7 +1,7 @@
 import { aggregateRows, resolveAgg, type AggName } from "./aggregate";
 import type { WidgetInput } from "./boardTypes";
 import { buildChartModel, seriesKey, type ChartModel } from "./chartModel";
-import { flattenRows, type Row } from "./flatten";
+import { flattenRows, unpivotRows, type Row } from "./flatten";
 import { humanizeKey } from "./format";
 import { NO_DATA_KEY, outerJoin, type JoinInput, type SeriesMeta, type Warning } from "./join";
 import { classifyResult, detectPartial, detectPartialByName, type ResultState } from "./partial";
@@ -74,7 +74,18 @@ export async function runWidget(widget: WidgetInput, deps: RunDeps): Promise<Wid
     if (rows.length === 0) { states[index] = { alias: s.alias, state: "empty", partial, rows: 0 }; warnings.push(w("source_empty", "info", `La fuente ${s.alias} no devolvió filas.`, s.alias)); continue; }
     states[index] = { alias: s.alias, state: "ok", partial, rows: rows.length };
 
-    // (L3-24: aquí entra la rama s.unpivot)
+    if (s.unpivot) {
+      const paths = s.measures.map((m) => m.path);
+      const urows: Row[] = unpivotRows(rows[0], rs.columns, paths);
+      const units = paths.map((p) => rs.columns.find((c) => c.path === p)?.unit);
+      const unit = units.every((x) => x === units[0]) ? units[0] : undefined;                 // R-47
+      const series: SeriesMeta = { key: seriesKey(s.alias, "valor"), alias: s.alias, path: "valor", label: `${prefix ? `${s.alias} · ` : ""}Valor`,
+        ...(unit ? { unit } : {}), additive: unit === "count" || unit === "mxn" };
+      const agg = aggregateRows(urows, (r) => String(r.metrica), [{ path: "valor", agg: "sum" }]);
+      const hasKey = key.kind === "dimension" && key.by === "metrica";
+      inputs.push({ alias: s.alias, hasKey, keys: hasKey ? agg.keys : [], values: hasKey ? agg.values : new Map(), series: [series], partial });
+      continue;
+    }
     const built = s.measures.map((m) => {
       const col = m.path === "*" ? undefined : rs.columns.find((c) => c.path === m.path);
       const r: { agg: AggName; warning?: "non_additive_agg" } = m.path === "*" ? { agg: m.agg } : resolveAgg(col, m.agg);
