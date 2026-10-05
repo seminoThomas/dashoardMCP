@@ -112,5 +112,18 @@ export async function openFileBoardStore(opts: FileStoreOpts): Promise<BoardStor
       log(`[boards] boards.json inválido; movido a ${name} y se arranca vacío`);
     }
   }
-  return makeStore(initial, async () => undefined /* L4-03 */, { now });
+  const persist = async (next: BoardsFile): Promise<void> => {
+    await fs.mkdir(opts.dir, { recursive: true });
+    const text = JSON.stringify(next, null, 2);
+    const tmp = `${target}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
+    try {
+      await fs.writeFile(tmp, text, "utf8");
+      await withRetry(() => fs.copyFile(target, `${target}.bak`).catch((e: NodeJS.ErrnoException) => { if (e.code !== "ENOENT") throw e; }), sleep);
+      await withRetry(() => fs.rename(tmp, target), sleep);
+    } catch (err) {
+      await fs.rm(tmp, { force: true }).catch(() => undefined);
+      throw err;                                     // el original queda intacto; el estado en memoria no cambia
+    }
+  };
+  return makeStore(initial, persist, { now });
 }

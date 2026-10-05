@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMemoryBoardStore, makeStore, Mutex, openFileBoardStore } from "./boardStore.js";
@@ -170,4 +170,77 @@ test("openFileBoardStore: dir inexistente arranca vacío", async () => {
     const store = await openFileBoardStore({ dir: join(base, "sub", "deep"), log: () => undefined });
     assert.deepEqual(await store.list(), []);
   } finally { await cleanup(base); }
+});
+
+const iso = "2026-10-01T00:00:00.000Z";
+const prevFile = { schemaVersion: 1, boards: [{ id: "b_11111111", name: "Prev", version: 1, createdAt: iso, updatedAt: iso, widgets: [] }] };
+
+test("escritura atómica: .bak con el contenido anterior y sin tmp", async () => {
+  const dir = await tmp();
+  try {
+    const prevText = JSON.stringify(prevFile, null, 2);
+    await writeFile(join(dir, "boards.json"), prevText, "utf8");
+    const store = await openFileBoardStore({ dir, log: () => undefined });
+    await store.create(boardInput({ name: "Nuevo" }));
+    const parsed = JSON.parse(await readFile(join(dir, "boards.json"), "utf8")) as { boards: unknown[] };
+    assert.equal(parsed.boards.length, 2);
+    assert.equal(await readFile(join(dir, "boards.json.bak"), "utf8"), prevText);
+    assert.ok(!(await readdir(dir)).some((f) => f.includes(".tmp-")));
+  } finally { await cleanup(dir); }
+});
+
+test("primera escritura sin archivo previo no genera .bak", async () => {
+  const dir = await tmp();
+  try {
+    const store = await openFileBoardStore({ dir, log: () => undefined });
+    await store.create(boardInput({ name: "A" }));
+    assert.equal(existsSync(join(dir, "boards.json.bak")), false);
+  } finally { await cleanup(dir); }
+});
+
+test("fallo en rename conserva el archivo previo y no avanza el estado", async () => {
+  const dir = await tmp();
+  try {
+    const prevText = JSON.stringify(prevFile, null, 2);
+    await writeFile(join(dir, "boards.json"), prevText, "utf8");
+    const eio = Object.assign(new Error("boom"), { code: "EIO" });
+    const store = await openFileBoardStore({ dir, fs: { rename: async () => { throw eio; } }, log: () => undefined });
+    await assert.rejects(() => store.create(boardInput({ name: "Nuevo" })));
+    assert.equal(await readFile(join(dir, "boards.json"), "utf8"), prevText);
+    assert.deepEqual((await store.list()).map((b) => b.name), ["Prev"]);
+    assert.ok(!(await readdir(dir)).some((f) => f.includes(".tmp-")));
+  } finally { await cleanup(dir); }
+});
+
+test("persiste entre reinicios", async () => {
+  const dir = await tmp();
+  try {
+    const s1 = await openFileBoardStore({ dir, log: () => undefined });
+    const b = await s1.create(boardInput({ name: "X" }));
+    const s2 = await openFileBoardStore({ dir, log: () => undefined });
+    const found = (await s2.list()).find((x) => x.id === b.id);
+    assert.equal(found?.version, 1);
+    assert.equal(found?.name, "X");
+  } finally { await cleanup(dir); }
+});
+
+test("dir inexistente se crea recursivamente al escribir", async () => {
+  const base = await tmp();
+  try {
+    const dir = join(base, "sub", "deep");
+    const store = await openFileBoardStore({ dir, log: () => undefined });
+    await store.create(boardInput({ name: "A" }));
+    assert.equal(existsSync(join(dir, "boards.json")), true);
+  } finally { await cleanup(base); }
+});
+
+test("JSON con indentación de 2 espacios", async () => {
+  const dir = await tmp();
+  try {
+    const store = await openFileBoardStore({ dir, log: () => undefined });
+    await store.create(boardInput({ name: "A" }));
+    const text = await readFile(join(dir, "boards.json"), "utf8");
+    assert.ok(text.includes('\n  "schemaVersion"'));
+    assert.equal(text, JSON.stringify(JSON.parse(text), null, 2));
+  } finally { await cleanup(dir); }
 });
