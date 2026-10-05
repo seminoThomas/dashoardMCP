@@ -1,4 +1,6 @@
 type J = Record<string, unknown>;
+import type { WidgetInput } from "./boardTypes";
+import type { ToolInfo } from "./types";
 const nul = { type: "null" };
 export const num = (x: J = {}): J => ({ anyOf: [{ type: "number" }, nul], ...x });
 export const str = (x: J = {}): J => ({ anyOf: [{ type: "string" }, nul], ...x });
@@ -26,3 +28,24 @@ export const sessionsActiveSchema = envSchema(objN({
   items: arrN("items", "Sesiones", { etapa: dim(), ultimo_evento_en: timeS(), telefono: dim({ "x-pii": true }) }),
   total: measureN("count"),
 }));
+
+export const errorsListSchema = envSchema(objN({
+  total: measureN("count"),
+  errores: arrN("errores", "Errores", { execution_id: dim(), inicio: timeS(), modo: dim() }),
+  por_workflow: mapN("por_workflow", "Por workflow", { name: "workflow", "x-role": "dimension" }, measureN("count")),
+  muestra: objN({ parcial: { anyOf: [{ type: "boolean" }, nul], "x-flag": "partial" } }),
+}));
+
+export const tool = (name: string, outputSchema: J | undefined, over: Partial<ToolInfo> = {}): ToolInfo => ({
+  name, domain: name.split("__")[0], description: "", inputSchema: { type: "object", properties: { from: {}, to: {} } },
+  ...(outputSchema ? { outputSchema } : {}), readOnly: true, async: false, ...over,
+});
+export const catalogFor = (...tools: ToolInfo[]): ToolInfo[] => tools;
+
+export const src = (alias: string, toolName: string, rowSet: string, measures: { path: string; agg: string }[], extra: Record<string, unknown> = {}): Record<string, unknown> =>
+  ({ alias, tool: toolName, args: {}, rowSet, measures, ...extra });
+export const widget = (over: Record<string, unknown> = {}): WidgetInput => ({
+  title: "W", chart: "line", range: { kind: "relative", days: 7 }, key: { kind: "time", grain: "day" },
+  sources: [src("a", "obs__metrics_handoff_rate", "data.por_dia", [{ path: "tasa_pct", agg: "avg" }])],
+  layout: { order: 0, span: 1 }, ...over,
+} as unknown as WidgetInput);
