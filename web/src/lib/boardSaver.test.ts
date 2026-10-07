@@ -1,0 +1,190 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { BoardSaver, type PutResult } from "./boardSaver";
+import type { Board, BoardInput } from "./boardTypes";
+
+const board = (version: number, name = "T", widgets: unknown[] = []): Board =>
+  ({ id: "b1", name, widgets, version, createdAt: "x", updatedAt: "x" }) as unknown as Board;
+
+const w = (id: string) => ({ id }) as never;
+
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => { resolve = r; });
+  return { promise, resolve };
+}
+
+type Call = { id: string; input: BoardInput; baseVersion: number; d: ReturnType<typeof deferred<PutResult>> };
+function fakePut() {
+  const calls: Call[] = [];
+  const put = (id: string, input: BoardInput, baseVersion: number) => {
+    const d = deferred<PutResult>();
+    calls.push({ id, input, baseVersion, d });
+    return d.promise;
+  };
+  return { calls, put };
+}
+const tick = () => new Promise((r) => setImmediate(r));
+
+test("dos cambios con el primero en vuelo: el 2.º PUT usa la versión devuelta por el 1.º y lleva AMBOS cambios", async () => {
+  const { calls, put } = fakePut();
+  const s = new BoardSaver(put);
+  s.load(board(1));
+  const r1 = s.save((c) => ({ ...c, name: "A" }));
+  const r2 = s.save((c) => ({ ...c, widgets: [...c.widgets, w("w1")] }));
+  await tick();
+  assert.equal(calls.length, 1, "el 2.º guardado espera al 1.º");
+  assert.equal(calls[0].baseVersion, 1);
+  calls[0].d.resolve({ status: "ok", board: board(2, "A") });
+  await tick();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].baseVersion, 2);
+  assert.equal(calls[1].input.name, "A");
+  assert.deepEqual(calls[1].input.widgets, [w("w1")]);
+  calls[1].d.resolve({ status: "ok", board: board(3, "A", [w("w1")]) });
+  assert.equal((await r1).status, "ok");
+  assert.equal((await r2).status, "ok");
+  assert.equal(s.getState().board?.version, 3);
+});
+
+test("409 en el 1.º: conflicto con el borrador completo; el cambio encolado se pliega al borrador y no se envía", async () => {
+  const { calls, put } = fakePut();
+  const s = new BoardSaver(put);
+  s.load(board(1));
+  const r1 = s.save((c) => ({ ...c, name: "A" }));
+  const r2 = s.save((c) => ({ ...c, widgets: [...c.widgets, w("w1")] }));
+  await tick();
+  const server = board(5, "Otro");
+  calls[0].d.resolve({ status: "conflict", board: server });
+  const res1 = await r1;
+  const res2 = await r2;
+  assert.equal(calls.length, 1);
+  assert.equal(res1.status, "conflict");
+  assert.equal(res2.status, "conflict");
+  const st = s.getState();
+  assert.equal(st.conflict?.server, server);
+  assert.equal(st.conflict?.draft.name, "A");
+  assert.deepEqual(st.conflict?.draft.widgets, [w("w1")]);
+  assert.equal(st.saving, false);
+});
+
+test("sobrescribir que vuelve a dar 409: vuelve a quedar en conflicto con el borrador intacto", async () => {
+  const { calls, put } = fakePut();
+  const s = new BoardSaver(put);
+  s.load(board(1));
+  const r1 = s.save((c) => ({ ...c, name: "A" }));
+  await tick();
+  calls[0].d.resolve({ status: "conflict", board: board(4, "S1") });
+  await r1;
+  const o = s.overwrite();
+  await tick();
+  assert.equal(calls[1].baseVersion, 4);
+  assert.equal(calls[1].input.name, "A");
+  const server2 = board(6, "S2");
+  calls[1].d.resolve({ status: "conflict", board: server2 });
+  assert.equal((await o).status, "conflict");
+  const st = s.getState();
+  assert.equal(st.conflict?.server, server2);
+  assert.equal(st.conflict?.draft.name, "A");
+  // y un tercer intento usa la versión nueva del servidor
+  const o2 = s.overwrite();
+  await tick();
+  assert.equal(calls[2].baseVersion, 6);
+  calls[2].d.resolve({ status: "ok", board: board(7, "A") });
+  assert.equal((await o2).status, "ok");
+});
+
+test("éxito tras sobrescribir: actualiza la versión y limpia el conflicto", async () => {
+  const { calls, put } = fakePut();
+  const s = new BoardSaver(put);
+  s.load(board(3));
+  const r1 = s.save((c) => ({ ...c, name: "A" }));
+  await tick();
+  calls[0].d.resolve({ status: "conflict", board: board(4, "S") });
+  await r1;
+  const o = s.overwrite();
+  await tick();
+  calls[1].d.resolve({ status: "ok", board: board(5, "A") });
+  await o;
+  const st = s.getState();
+  assert.equal(st.board?.version, 5);
+  assert.equal(st.conflict, null);
+});
+
+test("error de red/500: devuelve el borrador, mantiene la última versión confirmada y la cola sigue", async () => {
+  const { calls, put } = fakePut();
+  const s = new BoardSaver(put);
+  s.load(board(1));
+  const r1 = s.save((c) => ({ ...c, name: "A" }));
+  await tick();
+  calls[0].d.resolve({ status: "error", message: "HTTP 500" });
+  const res = await r1;
+  assert.equal(res.status, "error");
+  assert.equal(res.status === "error" && res.message, "HTTP 500");
+  assert.equal(res.status === "error" && res.draft.name, "A");
+  assert.equal(s.getState().board?.version, 1);
+  assert.equal(s.getState().conflict, null);
+  const r2 = s.save((c) => ({ ...c, name: "B" }));
+  await tick();
+  assert.equal(calls[1].baseVersion, 1);
+  calls[1].d.resolve({ status: "ok", board: board(2, "B") });
+  assert.equal((await r2).status, "ok");
+});
+
+test("sobrescribir con error de red conserva el conflicto y el borrador", async () => {
+  const { calls, put } = fakePut();
+  const s = new BoardSaver(put);
+  s.load(board(1));
+  const r1 = s.save((c) => ({ ...c, name: "A" }));
+  await tick();
+  calls[0].d.resolve({ status: "conflict", board: board(2, "S") });
+  await r1;
+  const o = s.overwrite();
+  await tick();
+  calls[1].d.resolve({ status: "error", message: "caído" });
+  assert.equal((await o).status, "error");
+  assert.equal(s.getState().conflict?.draft.name, "A");
+});
+
+test("saving es true solo mientras hay un PUT en vuelo y notifica los cambios", async () => {
+  const { calls, put } = fakePut();
+  const s = new BoardSaver(put);
+  const seen: boolean[] = [];
+  s.subscribe((st) => seen.push(st.saving));
+  s.load(board(1));
+  assert.equal(s.getState().saving, false);
+  const r1 = s.save((c) => ({ ...c, name: "A" }));
+  assert.equal(s.getState().saving, true);
+  await tick();
+  assert.equal(s.getState().saving, true);
+  calls[0].d.resolve({ status: "ok", board: board(2, "A") });
+  await r1;
+  assert.equal(s.getState().saving, false);
+  assert.ok(seen.includes(true) && seen[seen.length - 1] === false);
+});
+
+test("useServer reemplaza el tablero por el del servidor y descarta el borrador", async () => {
+  const { calls, put } = fakePut();
+  const s = new BoardSaver(put);
+  s.load(board(1));
+  const r1 = s.save((c) => ({ ...c, name: "A" }));
+  await tick();
+  const server = board(2, "S");
+  calls[0].d.resolve({ status: "conflict", board: server });
+  await r1;
+  s.useServer();
+  assert.equal(s.getState().board, server);
+  assert.equal(s.getState().conflict, null);
+});
+
+test("load descarta resultados de PUTs de un tablero anterior", async () => {
+  const { calls, put } = fakePut();
+  const s = new BoardSaver(put);
+  s.load(board(1));
+  const r1 = s.save((c) => ({ ...c, name: "A" }));
+  await tick();
+  s.load({ ...board(1), id: "b2" } as Board);
+  calls[0].d.resolve({ status: "ok", board: board(2, "A") });
+  assert.equal((await r1).status, "stale");
+  assert.equal(s.getState().board?.id, "b2");
+});

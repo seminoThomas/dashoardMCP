@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, boardsApi, callToolForWidget } from "../lib/api";
 import { LIMITS, type Board, type BoardInput, type BoardSummary, type WidgetConfig, type WidgetInput } from "../lib/boardTypes";
 import { moveWidget, nextOrder, sortedWidgets } from "../lib/boardLayout";
+import { BoardSaver, type PutFn, type SaveResult, type SaverState } from "../lib/boardSaver";
 import { mapWithLimit } from "../lib/concurrency";
 import { RunRegistry } from "../lib/runRegistry";
 import { runWidget } from "../lib/runWidget";
@@ -16,14 +17,29 @@ const errorMessage = (err: unknown) => {
   return err instanceof Error ? err.message : String(err);
 };
 
+const putBoard: PutFn = async (id, input, baseVersion) => {
+  try {
+    return { status: "ok", board: (await boardsApi.update(id, input, baseVersion)).board };
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 409 && (e.body as { error?: string }).error === "version_conflict") {
+      return { status: "conflict", board: (e.body as { board: Board }).board };
+    }
+    return { status: "error", message: errorMessage(e), code: e instanceof ApiError && e.status === 404 ? "not_found" : undefined };
+  }
+};
+
 export function BoardsView({ catalog, active }: { catalog: Catalog; active: boolean }) {
   const [summaries, setSummaries] = useState<BoardSummary[] | null>(null);
-  const [board, setBoard] = useState<Board | null>(null);
+  const saver = useRef<BoardSaver | null>(null);
+  if (saver.current === null) saver.current = new BoardSaver(putBoard);
+  const [saverState, setSaverState] = useState<SaverState>(() => saver.current!.getState());
+  useEffect(() => saver.current!.subscribe(setSaverState), []);
+  const { board, conflict, saving } = saverState;
+  const setBoard = (b: Board | null) => saver.current!.load(b);
   const [err, setErr] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
   const [nameError, setNameError] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ draft: WidgetInput; index: number | null } | null>(null);
-  const [conflict, setConflict] = useState<{ server: Board; draft: BoardInput } | null>(null);
   const [states, setStates] = useState<Record<string, WidgetPhase>>({});
   const registry = useRef(new RunRegistry());
   const loadedOnce = useRef(false);
@@ -40,23 +56,23 @@ export function BoardsView({ catalog, active }: { catalog: Catalog; active: bool
   }, [active]);
 
   const selectBoard = async (id: string) => {
-    setConflict(null); setEditing(null); setErr(null);
+    setEditing(null); setErr(null);
     try { setBoard((await boardsApi.get(id)).board); }
     catch (e) { setErr(errorMessage(e)); }
   };
 
-  const persist = async (input: BoardInput) => {
-    if (!board) return;
-    try {
-      const r = await boardsApi.update(board.id, input, board.version);
-      setBoard(r.board); setConflict(null);
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 409 && (e.body as { error?: string }).error === "version_conflict") {
-        setConflict({ server: (e.body as { board: Board }).board, draft: input });
-      } else if (e instanceof ApiError && e.status === 404) {
-        await loadList(); setErr(errorMessage(e));
-      } else setErr(errorMessage(e));
+  // Cada cambio parte del último tablero confirmado (BoardSaver serializa los PUTs); el conflicto vive en el saver.
+  const persist = async (change: (current: BoardInput) => BoardInput): Promise<boolean> => {
+    const r = await saver.current!.save(change);
+    return handleResult(r);
+  };
+
+  const handleResult = async (r: SaveResult): Promise<boolean> => {
+    if (r.status === "error") {
+      if (r.code === "not_found") await loadList();
+      setErr(r.message);
     }
+    return r.status === "ok";
   };
 
   const runOne = async (w: WidgetConfig) => {
@@ -101,17 +117,20 @@ export function BoardsView({ catalog, active }: { catalog: Catalog; active: bool
     if (!board) return;
     const name = window.prompt("Nuevo nombre del tablero", board.name)?.trim();
     if (!name) return;
-    void persist({ name, widgets: board.widgets });
+    void persist((cur) => ({ name, widgets: cur.widgets }));
   };
 
   const saveWidget = (draft: WidgetInput) => {
     if (!board || !editing) return;
-    const widgets = editing.index === null ? [...board.widgets, draft as WidgetConfig] : board.widgets.map((w, i) => (i === editing.index ? (draft as WidgetConfig) : w));
-    setEditing(null);
-    void persist({ name: board.name, widgets });
+    const index = editing.index;
+    // El editor se cierra solo si el guardado tuvo éxito; ante error o conflicto el borrador no se pierde.
+    void persist((cur) => ({
+      name: cur.name,
+      widgets: index === null ? [...cur.widgets, draft as WidgetConfig] : cur.widgets.map((w, i) => (i === index ? (draft as WidgetConfig) : w)),
+    })).then((ok) => { if (ok) setEditing(null); });
   };
 
-  const blocked = conflict !== null;
+  const blocked = conflict !== null || saving;
   const displayWidgets = conflict ? conflict.draft.widgets : board?.widgets ?? [];
 
   return (
@@ -136,8 +155,8 @@ export function BoardsView({ catalog, active }: { catalog: Catalog; active: bool
       {conflict && (
         <div className="banner bad">
           Alguien más modificó este tablero. Se cargó la versión nueva; revisá tus cambios y volvé a guardar.
-          <button className="btn" onClick={() => { setBoard(conflict.server); setConflict(null); }}>Usar la versión del servidor</button>
-          <button className="btn" onClick={() => { const c = conflict; setConflict(null); void persistWith(c.draft, c.server.version); }}>Sobrescribir con mi versión</button>
+          <button className="btn" disabled={saving} onClick={() => saver.current!.useServer()}>Usar la versión del servidor</button>
+          <button className="btn" disabled={saving} onClick={() => void saver.current!.overwrite().then(handleResult)}>Sobrescribir con mi versión</button>
         </div>
       )}
 
@@ -165,8 +184,8 @@ export function BoardsView({ catalog, active }: { catalog: Catalog; active: bool
                 canDown={i < arr.length - 1}
                 onRefresh={() => void runOne(w as WidgetConfig)}
                 onEdit={() => setEditing({ draft: w as WidgetConfig, index: displayWidgets.indexOf(w) })}
-                onRemove={() => { if (w.id) void persist({ name: board.name, widgets: board.widgets.filter((x) => x.id !== w.id) }); }}
-                onMove={(dir) => { if (w.id) void persist({ name: board.name, widgets: moveWidget(board.widgets, w.id, dir) }); }}
+                onRemove={() => { if (w.id) void persist((cur) => ({ name: cur.name, widgets: cur.widgets.filter((x) => x.id !== w.id) })); }}
+                onMove={(dir) => { if (w.id) void persist((cur) => ({ name: cur.name, widgets: moveWidget(cur.widgets, w.id!, dir) })); }}
               />
             ))}
           </div>
@@ -174,10 +193,4 @@ export function BoardsView({ catalog, active }: { catalog: Catalog; active: bool
       )}
     </div>
   );
-
-  async function persistWith(input: BoardInput, baseVersion: number) {
-    if (!board) return;
-    try { const r = await boardsApi.update(board.id, input, baseVersion); setBoard(r.board); setConflict(null); }
-    catch (e) { setErr(errorMessage(e)); }
-  }
 }
