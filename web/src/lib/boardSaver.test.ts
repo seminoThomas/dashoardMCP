@@ -190,6 +190,62 @@ test("save con un conflicto activo: no envía y suma el cambio al borrador del c
   assert.equal(s.getState().saving, false);
 });
 
+const boom = (): never => { throw new Error("boom"); };
+
+test("PUT 1 falla y un change encolado lanza: todo resuelve, saving false, sin más PUTs, el borrador conserva el otro cambio", async () => {
+  const { calls, put } = fakePut();
+  const s = new BoardSaver(put);
+  s.load(board(1));
+  const r1 = s.save((c) => ({ ...c, name: "A" }));
+  const r2 = s.save(boom);
+  const r3 = s.save((c) => ({ ...c, widgets: [...c.widgets, w("w3")] }));
+  await tick();
+  calls[0].d.resolve({ status: "error", message: "HTTP 500" });
+  const [a, b, c] = await Promise.all([r1, r2, r3]);
+  await tick();
+  assert.equal(calls.length, 1);
+  assert.equal(s.getState().saving, false);
+  for (const r of [a, c]) {
+    assert.equal(r.status === "error" && r.message, "HTTP 500");
+    assert.equal(r.status === "error" && r.draft.name, "A");
+    assert.deepEqual(r.status === "error" && r.draft.widgets, [w("w3")]);
+  }
+  assert.equal(b.status === "error" && b.message, "boom");
+  assert.deepEqual(b.status === "error" && b.draft.widgets, [w("w3")]);
+});
+
+test("un change que lanza en el camino normal resuelve su save con error y no bloquea al siguiente", async () => {
+  const { calls, put } = fakePut();
+  const s = new BoardSaver(put);
+  s.load(board(1));
+  const r1 = s.save(boom);
+  const r2 = s.save((c) => ({ ...c, name: "B" }));
+  await tick();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].baseVersion, 1);
+  assert.equal(calls[0].input.name, "B");
+  calls[0].d.resolve({ status: "ok", board: board(2, "B") });
+  const [a, b] = await Promise.all([r1, r2]);
+  assert.equal(a.status === "error" && a.message, "boom");
+  assert.equal(b.status, "ok");
+  assert.equal(s.getState().saving, false);
+});
+
+test("un change que lanza con un conflicto activo no se cuelga y no toca el borrador del conflicto", async () => {
+  const { calls, put } = fakePut();
+  const s = new BoardSaver(put);
+  s.load(board(1));
+  const r1 = s.save((c) => ({ ...c, name: "A" }));
+  await tick();
+  calls[0].d.resolve({ status: "conflict", board: board(2, "S") });
+  await r1;
+  const res = await s.save(boom);
+  assert.equal(res.status === "error" && res.message, "boom");
+  assert.equal(s.getState().conflict?.draft.name, "A");
+  assert.equal(s.getState().saving, false);
+  assert.equal(calls.length, 1);
+});
+
 test("sobrescribir con error de red conserva el conflicto y el borrador", async () => {
   const { calls, put } = fakePut();
   const s = new BoardSaver(put);

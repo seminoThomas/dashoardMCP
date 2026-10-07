@@ -15,7 +15,8 @@ export type SaveResult =
   | { status: "error"; message: string; code?: "not_found"; draft: BoardInput }
   | { status: "stale" };
 
-type Change = (current: BoardInput) => BoardInput;
+const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+type Change =(current: BoardInput) => BoardInput;
 type QueueItem = { gen: number; run: () => Promise<SaveResult>; change?: Change; resolve: (r: SaveResult) => void };
 
 export type SaverState = { board: Board | null; saving: boolean; conflict: Conflict | null };
@@ -127,18 +128,32 @@ export class BoardSaver {
       for (let item = this.queue.shift(); item; item = this.queue.shift()) {
         let result: SaveResult;
         try { result = await item.run(); }
-        catch (e) { result = { status: "error", message: e instanceof Error ? e.message : String(e), draft: this.currentDraft() }; }
+        catch (e) {
+          // Un change que lanza es un error local de ese guardado (no hubo PUT): no corta la cola.
+          this.finish(item, { status: "error", message: errMsg(e), draft: this.currentDraft() });
+          continue;
+        }
         if (result.status !== "error") { this.finish(item, result); continue; }
-        // Un error corta la cola: los cambios que esperaban NO se envían sobre una base vieja; se pliegan al borrador
-        // fallido, en orden, y todos los guardados pendientes resuelven con el mismo error y el borrador completo.
+        // Un error de PUT corta la cola: los cambios que esperaban NO se envían sobre una base vieja; se pliegan al
+        // borrador fallido, en orden, y todos los guardados pendientes resuelven con el error y el borrador completo.
         const rest = this.queue.splice(0);
         let draft = result.draft;
-        for (const q of rest) if (q.gen === this.gen && q.change) draft = q.change(draft);
+        const own = new Map<QueueItem, string>();
+        for (const q of rest) {
+          if (q.gen !== this.gen || !q.change) continue;
+          try { draft = q.change(draft); } catch (e) { own.set(q, errMsg(e)); } // el change que lanza se omite del pliegue
+        }
         if (this.conflict) { this.conflict = { server: this.conflict.server, draft }; this.notify(); }
         const failed: SaveResult = { ...result, draft };
         this.finish(item, failed);
-        for (const q of rest) this.finish(q, q.gen === this.gen ? failed : { status: "stale" });
+        for (const q of rest) {
+          const message = own.get(q);
+          this.finish(q, q.gen !== this.gen ? { status: "stale" } : message !== undefined ? { status: "error", message, draft } : failed);
+        }
       }
+    } catch (e) {
+      // Red de seguridad: ningún guardado queda sin resolver aunque algo inesperado escape.
+      for (const q of this.queue.splice(0)) this.finish(q, { status: "error", message: errMsg(e), draft: this.currentDraft() });
     } finally {
       this.running = false;
     }
