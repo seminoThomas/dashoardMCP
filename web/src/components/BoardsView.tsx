@@ -147,8 +147,8 @@ export function BoardsView({ catalog, active }: { catalog: Catalog; active: bool
         </select>
         <input placeholder="Nombre del tablero" maxLength={80} value={newName} onChange={(e) => setNewName(e.target.value)} />
         <button className="btn" disabled={(summaries?.length ?? 0) >= LIMITS.maxBoards} title={(summaries?.length ?? 0) >= LIMITS.maxBoards ? "Máximo 100 tableros" : undefined} onClick={() => void createBoard()}>Nuevo tablero</button>
-        <button className="btn" disabled={!board || blocked} onClick={renameBoard}>Renombrar</button>
-        <button className="btn" disabled={!board || blocked} onClick={() => void removeBoard()}>Borrar tablero</button>
+        <button className="btn secondary" disabled={!board || blocked} onClick={renameBoard}>Renombrar</button>
+        <button className="btn secondary danger" disabled={!board || blocked} onClick={() => void removeBoard()}>Borrar tablero</button>
       </div>
       {nameError && <p className="banner bad">{nameError}</p>}
 
@@ -158,7 +158,7 @@ export function BoardsView({ catalog, active }: { catalog: Catalog; active: bool
       {conflict && (
         <div className="banner bad">
           Alguien más modificó este tablero. Se cargó la versión nueva; revisá tus cambios y volvé a guardar.
-          <button className="btn" disabled={saving} onClick={() => saver.current!.useServer()}>Usar la versión del servidor</button>
+          <button className="btn secondary" disabled={saving} onClick={() => saver.current!.useServer()}>Usar la versión del servidor</button>
           <button className="btn" disabled={saving} onClick={() => void saver.current!.overwrite().then(handleResult)}>Sobrescribir con mi versión</button>
         </div>
       )}
@@ -168,7 +168,7 @@ export function BoardsView({ catalog, active }: { catalog: Catalog; active: bool
           <div className="board-bar">
             <button className="btn" disabled={(displayWidgets.length) >= LIMITS.maxWidgetsPerBoard || blocked} title={(displayWidgets.length) >= LIMITS.maxWidgetsPerBoard ? "Máximo 50 widgets por tablero" : undefined}
               onClick={() => setEditing({ draft: { ...emptyWidget(), layout: { order: nextOrder(displayWidgets), span: 1 } }, index: null })}>Agregar widget</button>
-            <button className="btn" disabled={blocked} onClick={runAll}>Actualizar todo</button>
+            <button className="btn secondary" disabled={blocked} onClick={runAll}>Actualizar todo</button>
           </div>
 
           {editing && (
