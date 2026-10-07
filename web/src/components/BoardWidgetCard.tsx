@@ -26,13 +26,15 @@ export function BoardWidgetCard({
 }) {
   return (
     <div className={cardClass(widget)}>
-      <div className="board-bar">
-        <strong>{widget.title}</strong>
+      <div className="widget-head">
+        <strong className="widget-title">{widget.title}</strong>
+        <div className="widget-actions">
         <button className="btn secondary" disabled={blocked} onClick={onRefresh}>Actualizar</button>
         <button className="btn secondary" disabled={blocked} onClick={onEdit}>Editar</button>
         <button className="btn secondary" disabled={blocked || !canUp} onClick={() => onMove("up")}>↑</button>
         <button className="btn secondary" disabled={blocked || !canDown} onClick={() => onMove("down")}>↓</button>
         <button className="btn secondary danger" disabled={blocked} onClick={() => { if (window.confirm(`¿Quitar el widget «${widget.title}»?`)) onRemove(); }}>Quitar</button>
+        </div>
       </div>
 
       {obsolete ? (

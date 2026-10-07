@@ -136,24 +136,52 @@ export function BoardsView({ catalog, active }: { catalog: Catalog; active: bool
   const blocked = conflict !== null || saving;
   const displayWidgets = conflict ? conflict.draft.widgets : board?.widgets ?? [];
 
-  return (
-    <div>
-      {err && <div className="banner bad">{err} <button className="btn" onClick={() => void loadList()}>Reintentar</button></div>}
-
-      <div className="board-bar">
-        <select value={board?.id ?? ""} onChange={(e) => e.target.value && void selectBoard(e.target.value)}>
-          <option value="">Elegí un tablero…</option>
-          {(summaries ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-        </select>
+  const emptyState = summaries !== null && summaries.length === 0 && !board;
+  const newBoardGroup = (
+    <div className="board-new" role="group" aria-labelledby="board-new-label">
+      <span id="board-new-label" className="field-label">Nuevo tablero</span>
+      <div className="board-new-row">
         <input placeholder="Nombre del tablero" maxLength={80} value={newName} onChange={(e) => setNewName(e.target.value)} />
         <button className="btn" disabled={(summaries?.length ?? 0) >= LIMITS.maxBoards} title={(summaries?.length ?? 0) >= LIMITS.maxBoards ? "Máximo 100 tableros" : undefined} onClick={() => void createBoard()}>Nuevo tablero</button>
-        <button className="btn secondary" disabled={!board || blocked} onClick={renameBoard}>Renombrar</button>
-        <button className="btn secondary danger" disabled={!board || blocked} onClick={() => void removeBoard()}>Borrar tablero</button>
       </div>
+    </div>
+  );
+
+  return (
+    <div className="boards">
+      {err && <div className="banner bad">{err} <button className="btn" onClick={() => void loadList()}>Reintentar</button></div>}
+
+      {emptyState ? (
+        <div className="card empty-state">
+          <p className="empty-title">Todavía no hay tableros. Creá el primero.</p>
+          {newBoardGroup}
+        </div>
+      ) : (
+        <div className="board-bar">
+          <div className="board-current">
+            <div className="board-select">
+              <label htmlFor="board-select" className="field-label">Tablero</label>
+              <select id="board-select" value={board?.id ?? ""} onChange={(e) => e.target.value && void selectBoard(e.target.value)}>
+                <option value="">Elegí un tablero…</option>
+                {(summaries ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </div>
+            <button className="btn secondary" disabled={!board || blocked} onClick={renameBoard}>Renombrar</button>
+            <button className="btn secondary danger" disabled={!board || blocked} onClick={() => void removeBoard()}>Borrar tablero</button>
+          </div>
+          {board && (
+            <div className="board-actions">
+              <button className="btn" disabled={(displayWidgets.length) >= LIMITS.maxWidgetsPerBoard || blocked} title={(displayWidgets.length) >= LIMITS.maxWidgetsPerBoard ? "Máximo 50 widgets por tablero" : undefined}
+                onClick={() => setEditing({ draft: { ...emptyWidget(), layout: { order: nextOrder(displayWidgets), span: 1 } }, index: null })}>Agregar widget</button>
+              <button className="btn secondary" disabled={blocked} onClick={runAll}>Actualizar todo</button>
+            </div>
+          )}
+          {newBoardGroup}
+        </div>
+      )}
       {nameError && <p className="banner bad">{nameError}</p>}
 
       {summaries === null && <p className="muted">Cargando tableros…</p>}
-      {summaries !== null && summaries.length === 0 && !board && <p className="muted">Todavía no hay tableros. Creá el primero.</p>}
 
       {conflict && (
         <div className="banner bad">
@@ -165,12 +193,6 @@ export function BoardsView({ catalog, active }: { catalog: Catalog; active: bool
 
       {board && (
         <>
-          <div className="board-bar">
-            <button className="btn" disabled={(displayWidgets.length) >= LIMITS.maxWidgetsPerBoard || blocked} title={(displayWidgets.length) >= LIMITS.maxWidgetsPerBoard ? "Máximo 50 widgets por tablero" : undefined}
-              onClick={() => setEditing({ draft: { ...emptyWidget(), layout: { order: nextOrder(displayWidgets), span: 1 } }, index: null })}>Agregar widget</button>
-            <button className="btn secondary" disabled={blocked} onClick={runAll}>Actualizar todo</button>
-          </div>
-
           {editing && (
             <WidgetEditor initial={editing.draft} catalog={catalog} blocked={blocked} onSave={saveWidget} onCancel={() => setEditing(null)} />
           )}

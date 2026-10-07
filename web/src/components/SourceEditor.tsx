@@ -69,10 +69,10 @@ export function SourceEditor({
   return (
     <div className="source-card">
       <div className="source-head">
-        <span className="badge">{source.alias}</span>
-        <span className="muted">{source.tool || "sin tool"}</span>
+        <span className="badge source-alias">{source.alias}</span>
+        <span className="source-tool muted">{source.tool || "sin tool"}</span>
         <span className="spacer" />
-        <button type="button" className="btn secondary" onClick={onRemove}>Quitar</button>
+        <button type="button" className="btn secondary sm" onClick={onRemove}>Quitar</button>
       </div>
 
       <SourcePicker catalog={catalog} value={source.tool} onPick={pickTool} />

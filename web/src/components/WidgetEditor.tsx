@@ -50,11 +50,11 @@ export function WidgetEditor({
   return (
     <div className="editor card">
       <div className="editor-head">
-        <strong>{initial.title === "Nuevo widget" ? "Nuevo widget" : `Editar «${initial.title}»`}</strong>
+        <strong className="editor-title">{initial.title === "Nuevo widget" ? "Nuevo widget" : `Editar «${initial.title}»`}</strong>
       </div>
 
-      <fieldset>
-        <legend>General</legend>
+      <section className="editor-section" role="group" aria-labelledby="ed-general">
+        <h4 id="ed-general" className="section-title">General</h4>
         <div className="fields">
           <div className="field"><label htmlFor="w-title">Título</label><input id="w-title" maxLength={120} value={draft.title} onChange={(e) => set("title", e.target.value)} /></div>
           <div className="field"><label htmlFor="w-chart">Tipo de gráfico</label>
@@ -76,10 +76,10 @@ export function WidgetEditor({
             </select>
           </div>
         </div>
-      </fieldset>
+      </section>
 
-      <fieldset>
-        <legend>Llave del cruce</legend>
+      <section className="editor-section" role="group" aria-labelledby="ed-key">
+        <h4 id="ed-key" className="section-title">Llave del cruce</h4>
         <div className="fields">
           <div className="field"><label htmlFor="w-keykind">Cruce por</label>
             <select id="w-keykind" value={draft.key.kind} onChange={(e) => set("key", e.target.value === "time" ? { kind: "time", grain: "day" } : { kind: "dimension", by: dimensionOptions[0] ?? "metrica" })}>
@@ -102,27 +102,27 @@ export function WidgetEditor({
             </div>
           )}
         </div>
-      </fieldset>
+      </section>
 
-      <fieldset>
-        <legend>Fuentes</legend>
+      <section className="editor-section" role="group" aria-labelledby="ed-sources">
+        <h4 id="ed-sources" className="section-title">Fuentes</h4>
         {draft.sources.length === 0 && <p className="muted">Todavía no hay fuentes. Agregá la primera y elegí su tool.</p>}
         {draft.sources.map((s, i) => (
           <SourceEditor key={s.alias} widget={draft} source={s} catalog={catalog} onChange={(next) => setSource(i, next)} onRemove={() => setDraft(removeSource(draft, s.alias))} />
         ))}
         <button type="button" className="btn" disabled={!canAddSource} title={canAddSource ? undefined : "Máximo 6 fuentes por widget"} onClick={addSource}>+ Agregar fuente</button>
-      </fieldset>
+      </section>
 
-      <fieldset>
-        <legend>Validación</legend>
+      <section className="editor-section" role="group" aria-labelledby="ed-validation">
+        <h4 id="ed-validation" className="section-title">Validación</h4>
         {errors.length === 0 && warnings.length === 0 && <p className="muted">Sin problemas.</p>}
         {errors.map((i, k) => <p key={`e${k}`} className="issue error">{i.path}: {i.message}</p>)}
         {warnings.map((i, k) => <p key={`w${k}`} className="issue warning">{i.path}: {i.message}</p>)}
-      </fieldset>
+      </section>
 
       <div className="editor-actions">
         <button className="btn" disabled={!canSave} onClick={() => onSave(draft)}>Guardar widget</button>
-        <button className="btn secondary" onClick={onCancel}>Cancelar</button>
+        <button className="btn ghost" onClick={onCancel}>Cancelar</button>
       </div>
     </div>
   );
