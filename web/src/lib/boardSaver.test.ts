@@ -131,6 +131,65 @@ test("error de red/500: devuelve el borrador, mantiene la última versión confi
   assert.equal((await r2).status, "ok");
 });
 
+test("put que rechaza o lanza: save resuelve error con el borrador y saving vuelve a false", async () => {
+  for (const mode of ["reject", "throw"] as const) {
+    const s = new BoardSaver(mode === "reject" ? () => Promise.reject(new Error("red caída")) : () => { throw new Error("red caída"); });
+    s.load(board(1));
+    const res = await s.save((c) => ({ ...c, name: "A" }));
+    assert.equal(res.status, "error");
+    assert.equal(res.status === "error" && res.message, "red caída");
+    assert.equal(res.status === "error" && res.draft.name, "A");
+    assert.equal(s.getState().saving, false);
+    assert.equal(s.getState().board?.version, 1);
+  }
+});
+
+test("error en el PUT 1 con el cambio 2 encolado: el PUT 2 nunca se envía y ambos resuelven con el borrador con AMBOS cambios", async () => {
+  const { calls, put } = fakePut();
+  const s = new BoardSaver(put);
+  s.load(board(1));
+  const r1 = s.save((c) => ({ ...c, name: "A" }));
+  const r2 = s.save((c) => ({ ...c, widgets: [...c.widgets, w("w1")] }));
+  await tick();
+  calls[0].d.resolve({ status: "error", message: "HTTP 500" });
+  const [a, b] = await Promise.all([r1, r2]);
+  await tick();
+  assert.equal(calls.length, 1, "el PUT 2 no se envía");
+  for (const r of [a, b]) {
+    assert.equal(r.status, "error");
+    assert.equal(r.status === "error" && r.message, "HTTP 500");
+    assert.equal(r.status === "error" && r.draft.name, "A");
+    assert.deepEqual(r.status === "error" && r.draft.widgets, [w("w1")]);
+  }
+  assert.equal(s.getState().saving, false);
+  // un guardado nuevo funciona sobre la última versión confirmada
+  const r3 = s.save((c) => ({ ...c, name: "C" }));
+  await tick();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].baseVersion, 1);
+  assert.equal(calls[1].input.name, "C");
+  assert.deepEqual(calls[1].input.widgets, []);
+  calls[1].d.resolve({ status: "ok", board: board(2, "C") });
+  assert.equal((await r3).status, "ok");
+  assert.equal(s.getState().board?.version, 2);
+});
+
+test("save con un conflicto activo: no envía y suma el cambio al borrador del conflicto", async () => {
+  const { calls, put } = fakePut();
+  const s = new BoardSaver(put);
+  s.load(board(1));
+  const r1 = s.save((c) => ({ ...c, name: "A" }));
+  await tick();
+  calls[0].d.resolve({ status: "conflict", board: board(2, "S") });
+  await r1;
+  const res = await s.save((c) => ({ ...c, widgets: [...c.widgets, w("w9")] }));
+  assert.equal(calls.length, 1);
+  assert.equal(res.status, "conflict");
+  assert.equal(s.getState().conflict?.draft.name, "A");
+  assert.deepEqual(s.getState().conflict?.draft.widgets, [w("w9")]);
+  assert.equal(s.getState().saving, false);
+});
+
 test("sobrescribir con error de red conserva el conflicto y el borrador", async () => {
   const { calls, put } = fakePut();
   const s = new BoardSaver(put);

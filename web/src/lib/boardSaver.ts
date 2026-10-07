@@ -15,6 +15,9 @@ export type SaveResult =
   | { status: "error"; message: string; code?: "not_found"; draft: BoardInput }
   | { status: "stale" };
 
+type Change = (current: BoardInput) => BoardInput;
+type QueueItem = { gen: number; run: () => Promise<SaveResult>; change?: Change; resolve: (r: SaveResult) => void };
+
 export type SaverState = { board: Board | null; saving: boolean; conflict: Conflict | null };
 
 /**
@@ -28,7 +31,8 @@ export class BoardSaver {
   private conflict: Conflict | null = null;
   private pending = 0;
   private gen = 0;
-  private tail: Promise<unknown> = Promise.resolve();
+  private queue: QueueItem[] = [];
+  private running = false;
   private listeners = new Set<(s: SaverState) => void>();
   private snapshot: SaverState = { board: null, saving: false, conflict: null };
 
@@ -70,7 +74,7 @@ export class BoardSaver {
       if (!this.board) return { status: "error", message: "No hay un tablero cargado.", draft: change({ name: "", widgets: [] }) };
       const draft = change({ name: this.board.name, widgets: this.board.widgets });
       return this.send(draft, this.board.version, gen);
-    });
+    }, change);
   }
 
   /** "Sobrescribir con mi versión": reenvía el borrador con la versión del servidor del último 409. */
@@ -101,12 +105,47 @@ export class BoardSaver {
     return { status: "error", message: res.message, code: res.code, draft };
   }
 
-  private enqueue(run: () => Promise<SaveResult>): Promise<SaveResult> {
-    this.pending += 1;
+  private enqueue(run: () => Promise<SaveResult>, change?: Change): Promise<SaveResult> {
+    return new Promise<SaveResult>((resolve) => {
+      this.pending += 1;
+      this.queue.push({ gen: this.gen, run, change, resolve });
+      this.notify();
+      void this.pump();
+    });
+  }
+
+  private finish(item: QueueItem, result: SaveResult): void {
+    this.pending -= 1;
     this.notify();
-    const p = this.tail.then(run).finally(() => { this.pending -= 1; this.notify(); });
-    this.tail = p.catch(() => undefined);
-    return p;
+    item.resolve(result);
+  }
+
+  private async pump(): Promise<void> {
+    if (this.running) return;
+    this.running = true;
+    try {
+      for (let item = this.queue.shift(); item; item = this.queue.shift()) {
+        let result: SaveResult;
+        try { result = await item.run(); }
+        catch (e) { result = { status: "error", message: e instanceof Error ? e.message : String(e), draft: this.currentDraft() }; }
+        if (result.status !== "error") { this.finish(item, result); continue; }
+        // Un error corta la cola: los cambios que esperaban NO se envían sobre una base vieja; se pliegan al borrador
+        // fallido, en orden, y todos los guardados pendientes resuelven con el mismo error y el borrador completo.
+        const rest = this.queue.splice(0);
+        let draft = result.draft;
+        for (const q of rest) if (q.gen === this.gen && q.change) draft = q.change(draft);
+        if (this.conflict) { this.conflict = { server: this.conflict.server, draft }; this.notify(); }
+        const failed: SaveResult = { ...result, draft };
+        this.finish(item, failed);
+        for (const q of rest) this.finish(q, q.gen === this.gen ? failed : { status: "stale" });
+      }
+    } finally {
+      this.running = false;
+    }
+  }
+
+  private currentDraft(): BoardInput {
+    return { name: this.board?.name ?? "", widgets: this.board?.widgets ?? [] };
   }
 
   private notify(): void {

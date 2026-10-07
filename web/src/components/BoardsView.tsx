@@ -67,6 +67,9 @@ export function BoardsView({ catalog, active }: { catalog: Catalog; active: bool
     return handleResult(r);
   };
 
+  // Tras un error (red/500) la pantalla muestra el estado confirmado del servidor más el banner de error existente;
+  // el editor de widget sigue abierto con su borrador (solo se cierra si el guardado tuvo éxito). WBU-05 exige
+  // conservar el borrador únicamente ante 409, y ese caso lo maneja el banner de conflicto del saver.
   const handleResult = async (r: SaveResult): Promise<boolean> => {
     if (r.status === "error") {
       if (r.code === "not_found") await loadList();
