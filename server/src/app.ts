@@ -8,6 +8,7 @@ import { newChat, resumeChat, runChat, type ChatDeps, type ChatEvent, type ChatR
 import type { LlmClient } from "./helmcode.js";
 import { redactSecrets } from "./redact.js";
 import type { ToolService } from "./toolService.js";
+import type { ToolInfo } from "./tools.js";
 
 type AppDeps = {
   token: string;
@@ -66,10 +67,18 @@ export function createApp(deps: AppDeps): Hono {
     try { return { ok: true, json: JSON.parse(text) }; }
     catch { return { ok: false, res: c.json({ error: "invalid_body", message: "JSON inválido" }, 400) }; }
   }
-  /** Tool de escritura → nombre; desconocida o catálogo caído → se acepta (el widget queda "obsoleto" en el front). */
+  /**
+   * Tool de escritura → nombre; desconocida o catálogo caído → se acepta (el widget queda "obsoleto" en el front).
+   * Esa regla es defensa en profundidad, no la barrera real: la protección verdadera es la compuerta de
+   * `ToolService.call` (el run path no ejecuta nada sin pasar por ella). Por eso el catálogo se consulta
+   * UNA sola vez por request; con el MCP caído, una consulta por fuente congelaba el guardado.
+   */
   const writeToolIn = async (input: BoardInput): Promise<string | null> => {
+    let byName: Map<string, ToolInfo>;
+    try { byName = new Map((await deps.tools.getCatalog()).tools.map((t) => [t.name, t])); }
+    catch { return null; /* catálogo caído → se acepta */ }
     for (const w of input.widgets) for (const s of w.sources) {
-      try { const info = await deps.tools.find(s.tool); if (info && info.readOnly === false) return s.tool; } catch { /* catálogo caído */ }
+      if (byName.get(s.tool)?.readOnly === false) return s.tool;
     }
     return null;
   };

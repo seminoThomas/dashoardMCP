@@ -86,6 +86,45 @@ test("POST tool desconocida o catálogo caído → 201", async () => {
   assert.equal((await post(downApp, "/api/boards", boardBody())).status, 201);
 });
 
+const sixSources = () => boardBody({ widgets: [0, 1, 2].map((i) => widget({ sources: [
+  src("a", "obs__metrics_handoff_rate", "data.por_dia", [{ path: "tasa_pct", agg: "avg" }]),
+  src("b", "obs__errors_list", "data", [{ path: "x", agg: "count" }]),
+], layout: { order: i, span: 1 } })) });
+
+test("guardar (POST y PUT) un tablero de 6 fuentes consulta el catálogo 1 sola vez", async () => {
+  let calls = 0;
+  const { app } = setup({ gateway: { async listTools() { calls++; return [info("obs__metrics_handoff_rate", true), info("obs__errors_list", true)]; } } });
+  assert.equal((await post(app, "/api/boards", sixSources())).status, 201);
+  assert.equal(calls, 1);
+  const b = await newBoard(app);
+  calls = 0;
+  const res = await put(app, b.id, { ...sixSources(), baseVersion: 1 });
+  assert.equal(res.status, 200);
+  assert.ok(calls <= 1, `listTools llamado ${calls} veces`);
+});
+
+test("catálogo caído: 6 fuentes se aceptan llamando a listTools 1 sola vez (POST y PUT)", async () => {
+  let calls = 0;
+  const { app } = setup({ gateway: { async listTools() { calls++; throw new Error("caído"); } } });
+  assert.equal((await post(app, "/api/boards", sixSources())).status, 201);
+  assert.equal(calls, 1);
+  const id = (await (await app.request("/api/boards", { headers: auth })).json() as { boards: { id: string }[] }).boards[0].id;
+  calls = 0;
+  assert.equal((await put(app, id, { ...sixSources(), baseVersion: 1 })).status, 200);
+  assert.equal(calls, 1);
+});
+
+test("una tool de escritura en cualquier fuente sigue dando 400", async () => {
+  const { app } = setup();
+  const body = boardBody({ widgets: [widget(), widget({ sources: [
+    src("a", "obs__errors_list", "data", [{ path: "x", agg: "count" }]),
+    src("b", "handoff__handoffs_create", "data", [{ path: "x", agg: "count" }]),
+  ] })] });
+  const res = await post(app, "/api/boards", body);
+  assert.equal(res.status, 400);
+  assert.equal(((await res.json()) as { message: string }).message, "La tool handoff__handoffs_create no es de solo lectura");
+});
+
 test("POST body demasiado grande → 413", async () => {
   const { app } = setup();
   const res = await post(app, "/api/boards", "x".repeat(300_000));
