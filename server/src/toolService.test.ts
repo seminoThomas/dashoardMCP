@@ -264,6 +264,76 @@ test("callTool que rechaza limpia la entrada y propaga", async () => {
   assert.equal(calls.length, 2);
 });
 
+test("invalidación: lectura repetida con los mismos args llama al gateway una sola vez", async () => {
+  const { service, calls } = setup();
+  await service.call("obs__metrics_funnel", { from: "A" });
+  await service.call("obs__metrics_funnel", { from: "A" });
+  assert.equal(calls.length, 1);
+});
+
+test("invalidación: una escritura aprobada y ejecutada vacía el caché de lecturas", async () => {
+  const { service, calls } = setup();
+  await service.call("obs__metrics_funnel", { from: "A" });
+  const w = await service.call("crm__tickets_create", { subject: "x" });
+  assert.ok(w.status === "approval_required");
+  assert.equal((await service.claimAndRun(w.approval.id, w.approval.argsHash, "playground")).status, "executed");
+  await service.call("obs__metrics_funnel", { from: "A" });
+  assert.deepEqual(calls.map((c) => c.name), ["obs__metrics_funnel", "crm__tickets_create", "obs__metrics_funnel"]);
+});
+
+test("invalidación: una escritura ejecutada con ok:false también vacía el caché", async () => {
+  const { service, calls } = setup({ callTool: async (name) => (name === "crm__tickets_create" ? { ok: false, error: "x" } : { ok: true, data: {} }) });
+  await service.call("obs__metrics_funnel", {});
+  const w = await service.call("crm__tickets_create", { subject: "x" });
+  assert.ok(w.status === "approval_required");
+  await service.claimAndRun(w.approval.id, w.approval.argsHash, "playground");
+  await service.call("obs__metrics_funnel", {});
+  assert.equal(calls.filter((c) => c.name === "obs__metrics_funnel").length, 2);
+});
+
+test("invalidación: una aprobación rechazada (hash_mismatch / expired) NO vacía el caché", async () => {
+  const { service, calls, clock } = setup();
+  await service.call("obs__metrics_funnel", { from: "A" });
+  const a = await service.call("crm__tickets_create", { subject: "x" });
+  assert.ok(a.status === "approval_required");
+  assert.deepEqual(await service.claimAndRun(a.approval.id, "otro-hash", "playground"), { status: "rejected", reason: "hash_mismatch" });
+  const b = await service.call("crm__tickets_create", { subject: "y" });
+  assert.ok(b.status === "approval_required");
+  clock.t += 11_000;
+  assert.deepEqual(await service.claimAndRun(b.approval.id, b.approval.argsHash, "playground"), { status: "rejected", reason: "expired" });
+  // el TTL de lecturas (30 s) aún no venció desde la lectura original? 11 s < 30 s: sigue cacheada
+  await service.call("obs__metrics_funnel", { from: "A" });
+  assert.equal(calls.length, 1);
+});
+
+test("invalidación: una lectura en vuelo al ejecutar la escritura no se comparte con la lectura posterior", async () => {
+  let releaseRead!: () => void;
+  const gate = new Promise<void>((r) => { releaseRead = r; });
+  let reads = 0;
+  const { service, calls } = setup({
+    callTool: async (name) => {
+      if (name === "obs__metrics_funnel") {
+        reads += 1;
+        if (reads === 1) { await gate; return { ok: true, data: { v: "vieja" } }; }
+        return { ok: true, data: { v: "nueva" } };
+      }
+      return { ok: true, data: {} };
+    },
+  });
+  const inFlight = service.call("obs__metrics_funnel", { from: "A" });
+  const w = await service.call("crm__tickets_create", { subject: "x" });
+  assert.ok(w.status === "approval_required");
+  await service.claimAndRun(w.approval.id, w.approval.argsHash, "playground");
+  const after = await service.call("obs__metrics_funnel", { from: "A" });
+  assert.ok(after.status === "ok" && (after.result as { ok: true; data: { v: string } }).data.v === "nueva");
+  releaseRead();
+  await inFlight;
+  assert.equal(calls.filter((c) => c.name === "obs__metrics_funnel").length, 2);
+  // la entrada nueva sigue cacheada: la vieja, al resolver, no la pisó ni la borró
+  await service.call("obs__metrics_funnel", { from: "A" });
+  assert.equal(calls.filter((c) => c.name === "obs__metrics_funnel").length, 2);
+});
+
 test("entrada evictada en vuelo no borra una entrada nueva con la misma clave", async () => {
   let releaseFirst!: () => void;
   const firstGate = new Promise<void>((r) => { releaseFirst = r; });

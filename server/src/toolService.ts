@@ -103,7 +103,16 @@ export class ToolService<C = unknown> {
     }
     const claim = this.deps.approvals.claim(id, argsHash);
     if (!claim.ok) return { status: "rejected", reason: claim.reason };
-    const result = await this.deps.gateway.callTool(claim.approval.tool, claim.approval.args);
+    let result: ToolResult;
+    try {
+      result = await this.deps.gateway.callTool(claim.approval.tool, claim.approval.args);
+    } finally {
+      // Una escritura aprobada ya se ejecutó (con ok true o false, o incluso si la llamada falló a mitad de camino):
+      // cualquier lectura cacheada o en vuelo puede estar desactualizada. Se vacía TODO para que las lecturas
+      // posteriores arranquen de cero y no compartan promesas anteriores a la escritura. Los rechazos
+      // (hash_mismatch, expired, etc.) retornan antes y no llegan acá, así que no invalidan nada.
+      this.reads.clear();
+    }
     return { status: "executed", approval: claim.approval, result };
   }
 
