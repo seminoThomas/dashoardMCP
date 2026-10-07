@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { setSourceArg } from "../lib/sourceArgs";
 import { allowedAggs, extractRowSets, readRequiresOneOf, type Column, type RowSet } from "../lib/rowSets";
 import { fieldsFromSchema } from "../lib/schemaForm";
 import { keyColumnsFor, removeMeasure, setMeasure } from "../lib/widgetDraft";
@@ -28,6 +30,8 @@ export function SourceEditor({
   onChange: (source: SourceSpec) => void;
   onRemove: () => void;
 }) {
+  const [drafts, setDrafts] = useState<Record<string, string>>({});     // texto tal cual lo tipea el usuario
+  const [argErrors, setArgErrors] = useState<Record<string, string>>({});
   const info = catalog.tools.find((t) => t.name === source.tool);
   const rowSets = info?.outputSchema ? safeRowSets(info.outputSchema) : [];
   const rs = rowSets.find((r) => r.path === source.rowSet);
@@ -39,16 +43,24 @@ export function SourceEditor({
   ]);
   const argFields = info ? fieldsFromSchema(info.inputSchema as never).filter((f) => f.name !== "from" && f.name !== "to") : [];
 
+  const resetDrafts = () => { setDrafts({}); setArgErrors({}); };
   const pickTool = (tool: string) => {
+    resetDrafts();
     const next = catalog.tools.find((t) => t.name === tool);
     const sets = next?.outputSchema ? safeRowSets(next.outputSchema) : [];
     onChange(defaultSource(source.alias, tool, sets[0]));
   };
   const pickRowSet = (path: string) => {
+    resetDrafts();
     const nextRs = rowSets.find((r) => r.path === path);
     onChange({ ...source, rowSet: path, measures: nextRs ? defaultSource(source.alias, source.tool, nextRs).measures : [], keyPath: undefined, unpivot: undefined, args: {} });
   };
-  const setArg = (name: string, value: string) => onChange({ ...source, args: { ...source.args, [name]: value } });
+  const setArg = (name: string, value: string | boolean) => {
+    const r = setSourceArg(argFields, source.args, name, value);
+    setDrafts((d) => ({ ...d, [name]: typeof value === "string" ? value : "" }));
+    setArgErrors((e) => { const { [name]: _drop, ...rest } = e; return r.error ? { ...rest, [name]: r.error } : rest; });
+    if (r.args !== source.args) onChange({ ...source, args: r.args });   // inválido: setSourceArg devuelve los mismos args
+  };
   const addMeasure = (path: string) => {
     const col = path === "*" ? defaultColumn("*") : (rs?.columns.find((c) => c.path === path) ?? defaultColumn(path));
     onChange(setMeasure(source, col, path === "*" ? "count" : undefined));
@@ -122,12 +134,27 @@ export function SourceEditor({
         <fieldset>
           <legend>Parámetros</legend>
           <div className="fields">
-            {argFields.map((f) => (
-              <div className="field" key={f.name}>
-                <label htmlFor={`arg-${source.alias}-${f.name}`}>{f.label}{requiredArgs.has(f.name) ? " *" : ""}</label>
-                <input id={`arg-${source.alias}-${f.name}`} value={String(source.args[f.name] ?? "")} onChange={(e) => setArg(f.name, e.target.value)} />
-              </div>
-            ))}
+            {argFields.map((f) => {
+              const id = `arg-${source.alias}-${f.name}`;
+              const text = drafts[f.name] ?? (source.args[f.name] === undefined || source.args[f.name] === null ? "" : typeof source.args[f.name] === "object" ? JSON.stringify(source.args[f.name]) : String(source.args[f.name]));
+              const err = argErrors[f.name];
+              return (
+                <div className="field" key={f.name}>
+                  <label htmlFor={id}>{f.label}{requiredArgs.has(f.name) ? " *" : ""}</label>
+                  {f.kind === "enum" ? (
+                    <select id={id} value={text} onChange={(e) => setArg(f.name, e.target.value)}>
+                      <option value="">—</option>
+                      {(f.options ?? []).map((o) => <option key={o} value={o}>{o}</option>)}
+                    </select>
+                  ) : f.kind === "boolean" ? (
+                    <input id={id} type="checkbox" checked={source.args[f.name] === true} onChange={(e) => setArg(f.name, e.target.checked)} />
+                  ) : (
+                    <input id={id} value={text} aria-invalid={err ? true : undefined} onChange={(e) => setArg(f.name, e.target.value)} />
+                  )}
+                  {err && <p className="note" role="alert">{err}</p>}
+                </div>
+              );
+            })}
           </div>
           <p className="note">El tablero es compartido: no pongas datos de clientes en los parámetros.</p>
         </fieldset>

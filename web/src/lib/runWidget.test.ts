@@ -61,6 +61,14 @@ test("rango y args", async () => {
   assert.deepEqual(captured2, { workflow_id: "abc" });
 });
 
+test("args guardados con '' o null se descartan al llamar", async () => {
+  const t = tool("obs__metrics_handoff_rate", handoffRateSchema, { inputSchema: { type: "object", properties: { from: {}, to: {}, workflow_id: {}, hours: {}, q: {} } } });
+  let captured: Record<string, unknown> = {};
+  const w = widget({ sources: [src("a", "obs__metrics_handoff_rate", "data.por_dia", [{ path: "tasa_pct", agg: "avg" }], { args: { workflow_id: "", hours: null as unknown as number, q: "x" } })] });
+  await runWidget(w, { catalog: [t], callTool: async (_n, args) => { captured = args; return { ok: true, data: { por_dia: {} } }; }, now });
+  assert.deepEqual(captured, { from: "2026-09-25T16:00:00.000Z", to: "2026-10-02T16:00:00.000Z", q: "x" });
+});
+
 test("todas excluidas → modelo empty con avisos", async () => {
   const w = widget({ sources: [src("a", "obs__metrics_handoff_rate", "data.items", [{ path: "tasa_pct", agg: "avg" }])] });
   const run = await runWidget(w, { catalog, callTool: call({ ok: true, data: {} }), now });

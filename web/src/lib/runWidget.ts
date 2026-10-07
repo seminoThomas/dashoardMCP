@@ -6,6 +6,7 @@ import { humanizeKey } from "./format";
 import { NO_DATA_KEY, outerJoin, type JoinInput, type SeriesMeta, type Warning } from "./join";
 import { classifyResult, detectPartial, detectPartialByName, type ResultState } from "./partial";
 import { contractState, extractPartialFlags, extractRowSets, resolveKeyColumn, type RowSet } from "./rowSets";
+import { pruneEmptyArgs } from "./sourceArgs";
 import { bucketTime, grainRank, isFinerThan, type Grain } from "./timeBuckets";
 import type { ToolInfo, ToolResult } from "./types";
 import { buildWidgetArgs, roundedRange } from "./widgets";
@@ -33,7 +34,7 @@ export async function runWidget(widget: WidgetInput, deps: RunDeps): Promise<Wid
   });
   const results = await Promise.all(prepared.map(async ({ s, info, rs }): Promise<ToolResult | null> => {
     if (!info || !rs) return null;                                     // obsoleta: no se llama
-    try { return await deps.callTool(s.tool, { ...buildWidgetArgs(info.inputSchema, range), ...s.args }); }
+    try { return await deps.callTool(s.tool, { ...buildWidgetArgs(info.inputSchema, range), ...pruneEmptyArgs(s.args) }); }
     catch (err) { return { ok: false, error: err instanceof Error ? err.message : String(err) }; }
   }));
   const usable: { index: number; s: (typeof prepared)[number]["s"]; info: ToolInfo; rs: RowSet; result: ToolResult }[] = [];
