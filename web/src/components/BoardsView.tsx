@@ -151,7 +151,7 @@ export function BoardsView({ catalog, active }: { catalog: Catalog; active: bool
     <div className="boards">
       {err && <div className="banner bad">{err} <button className="btn" onClick={() => void loadList()}>Reintentar</button></div>}
 
-      {emptyState ? (
+      {summaries === null ? null : emptyState ? (
         <div className="card empty-state">
           <p className="empty-title">Todavía no hay tableros. Creá el primero.</p>
           {newBoardGroup}
