@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, boardsApi, callToolForWidget } from "../lib/api";
 import { LIMITS, type Board, type BoardInput, type BoardSummary, type WidgetConfig, type WidgetInput } from "../lib/boardTypes";
 import { moveWidget, nextOrder, sortedWidgets } from "../lib/boardLayout";
+import { applyWidgetDraft } from "../lib/boardWidgets";
 import { BoardSaver, type PutFn, type SaveResult, type SaverState } from "../lib/boardSaver";
 import { mapWithLimit } from "../lib/concurrency";
 import { RunRegistry } from "../lib/runRegistry";
@@ -39,7 +40,9 @@ export function BoardsView({ catalog, active }: { catalog: Catalog; active: bool
   const [err, setErr] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
   const [nameError, setNameError] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{ draft: WidgetInput; index: number | null } | null>(null);
+  // `key` identifica el objetivo abierto (id del widget, o un contador para cada "Agregar widget") y re-siembra el formulario.
+  const [editing, setEditing] = useState<{ draft: WidgetInput; key: string } | null>(null);
+  const newWidgetCount = useRef(0);
   const [states, setStates] = useState<Record<string, WidgetPhase>>({});
   const registry = useRef(new RunRegistry());
   const loadedOnce = useRef(false);
@@ -75,6 +78,7 @@ export function BoardsView({ catalog, active }: { catalog: Catalog; active: bool
       if (r.code === "not_found") await loadList();
       setErr(r.message);
     }
+    if (r.status === "ok") setErr(null);
     return r.status === "ok";
   };
 
@@ -125,11 +129,11 @@ export function BoardsView({ catalog, active }: { catalog: Catalog; active: bool
 
   const saveWidget = (draft: WidgetInput) => {
     if (!board || !editing) return;
-    const index = editing.index;
     // El editor se cierra solo si el guardado tuvo éxito; ante error o conflicto el borrador no se pierde.
+    // El widget se ubica por id (no por índice): si ya no existe, applyWidgetDraft lanza y el banner de error lo muestra.
     void persist((cur) => ({
       name: cur.name,
-      widgets: index === null ? [...cur.widgets, draft as WidgetConfig] : cur.widgets.map((w, i) => (i === index ? (draft as WidgetConfig) : w)),
+      widgets: applyWidgetDraft(cur.widgets, draft as WidgetConfig),
     })).then((ok) => { if (ok) setEditing(null); });
   };
 
@@ -161,7 +165,7 @@ export function BoardsView({ catalog, active }: { catalog: Catalog; active: bool
           <div className="board-current">
             <div className="board-select">
               <label htmlFor="board-select" className="field-label">Tablero</label>
-              <select id="board-select" value={board?.id ?? ""} onChange={(e) => e.target.value && void selectBoard(e.target.value)}>
+              <select id="board-select" disabled={saving} value={board?.id ?? ""} onChange={(e) => e.target.value && void selectBoard(e.target.value)}>
                 <option value="">Elegí un tablero…</option>
                 {(summaries ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
@@ -172,7 +176,7 @@ export function BoardsView({ catalog, active }: { catalog: Catalog; active: bool
           {board && (
             <div className="board-actions">
               <button className="btn" disabled={(displayWidgets.length) >= LIMITS.maxWidgetsPerBoard || blocked} title={(displayWidgets.length) >= LIMITS.maxWidgetsPerBoard ? "Máximo 50 widgets por tablero" : undefined}
-                onClick={() => setEditing({ draft: { ...emptyWidget(), layout: { order: nextOrder(displayWidgets), span: 1 } }, index: null })}>Agregar widget</button>
+                onClick={() => { newWidgetCount.current += 1; setEditing({ draft: { ...emptyWidget(), layout: { order: nextOrder(displayWidgets), span: 1 } }, key: `new-${newWidgetCount.current}` }); }}>Agregar widget</button>
               <button className="btn secondary" disabled={blocked} onClick={runAll}>Actualizar todo</button>
             </div>
           )}
@@ -186,15 +190,15 @@ export function BoardsView({ catalog, active }: { catalog: Catalog; active: bool
       {conflict && (
         <div className="banner bad">
           Alguien más modificó este tablero. Se cargó la versión nueva; revisá tus cambios y volvé a guardar.
-          <button className="btn secondary" disabled={saving} onClick={() => saver.current!.useServer()}>Usar la versión del servidor</button>
-          <button className="btn" disabled={saving} onClick={() => void saver.current!.overwrite().then(handleResult)}>Sobrescribir con mi versión</button>
+          <button className="btn secondary" disabled={saving} onClick={() => { saver.current!.useServer(); setEditing(null); }}>Usar la versión del servidor</button>
+          <button className="btn" disabled={saving} onClick={() => void saver.current!.overwrite().then(handleResult).then((ok) => { if (ok) setEditing(null); })}>Sobrescribir con mi versión</button>
         </div>
       )}
 
       {board && (
         <>
           {editing && (
-            <WidgetEditor initial={editing.draft} catalog={catalog} blocked={blocked} onSave={saveWidget} onCancel={() => setEditing(null)} />
+            <WidgetEditor key={editing.key} initial={editing.draft} catalog={catalog} blocked={blocked} onSave={saveWidget} onCancel={() => setEditing(null)} />
           )}
 
           <div className="widgets">
@@ -208,7 +212,7 @@ export function BoardsView({ catalog, active }: { catalog: Catalog; active: bool
                 canUp={i > 0}
                 canDown={i < arr.length - 1}
                 onRefresh={() => void runOne(w as WidgetConfig)}
-                onEdit={() => setEditing({ draft: w as WidgetConfig, index: displayWidgets.indexOf(w) })}
+                onEdit={() => setEditing({ draft: w as WidgetConfig, key: (w as WidgetConfig).id })}
                 onRemove={() => { if (w.id) void persist((cur) => ({ name: cur.name, widgets: cur.widgets.filter((x) => x.id !== w.id) })); }}
                 onMove={(dir) => { if (w.id) void persist((cur) => ({ name: cur.name, widgets: moveWidget(cur.widgets, w.id!, dir) })); }}
               />

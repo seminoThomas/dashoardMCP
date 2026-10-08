@@ -18,6 +18,9 @@ export function WidgetEditor({
   blocked?: boolean;
 }) {
   const [draft, setDraft] = useState<WidgetInput>(initial);
+  // Fuentes (por alias) con un argumento inválido sin corregir: el valor previo es el que se guardaría, así que se bloquea guardar.
+  const [argInvalid, setArgInvalid] = useState<Record<string, boolean>>({});
+  const setSourceArgInvalid = (alias: string, has: boolean) => setArgInvalid((m) => (!!m[alias] === has ? m : { ...m, [alias]: has }));
   const set = <K extends keyof WidgetInput>(key: K, value: WidgetInput[K]) => setDraft((d) => ({ ...d, [key]: value }));
   const setSource = (i: number, s: SourceSpec) => setDraft((d) => ({ ...d, sources: d.sources.map((x, j) => (j === i ? s : x)) }));
 
@@ -38,7 +41,8 @@ export function WidgetEditor({
   const errors = validation.issues.filter((i) => i.severity === "error");
   const warnings = validation.issues.filter((i) => i.severity === "warning");
   const canAddSource = nextAlias(draft.sources) !== null;
-  const canSave = validation.ok && isSaveable(draft) && !blocked;
+  const hasPendingArgErrors = draft.sources.some((s) => argInvalid[s.alias]);
+  const canSave = validation.ok && isSaveable(draft) && !blocked && !hasPendingArgErrors;
 
   const addSource = () => {
     const alias = nextAlias(draft.sources);
@@ -108,7 +112,7 @@ export function WidgetEditor({
         <h4 id="ed-sources" className="section-title">Fuentes</h4>
         {draft.sources.length === 0 && <p className="muted">Todavía no hay fuentes. Agregá la primera y elegí su tool.</p>}
         {draft.sources.map((s, i) => (
-          <SourceEditor key={s.alias} widget={draft} source={s} catalog={catalog} onChange={(next) => setSource(i, next)} onRemove={() => setDraft(removeSource(draft, s.alias))} />
+          <SourceEditor key={s.alias} widget={draft} source={s} catalog={catalog} onChange={(next) => setSource(i, next)} onRemove={() => setDraft(removeSource(draft, s.alias))} onArgErrors={setSourceArgInvalid} />
         ))}
         <button type="button" className="btn" disabled={!canAddSource} title={canAddSource ? undefined : "Máximo 6 fuentes por widget"} onClick={addSource}>+ Agregar fuente</button>
       </section>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { setSourceArg } from "../lib/sourceArgs";
 import { allowedAggs, extractRowSets, readRequiresOneOf, type Column, type RowSet } from "../lib/rowSets";
 import { fieldsFromSchema } from "../lib/schemaForm";
@@ -22,16 +22,25 @@ export function defaultSource(alias: string, tool: string, rs: RowSet | undefine
 }
 
 export function SourceEditor({
-  widget, source, catalog, onChange, onRemove,
+  widget, source, catalog, onChange, onRemove, onArgErrors,
 }: {
   widget: WidgetInput;
   source: SourceSpec;
   catalog: Catalog;
   onChange: (source: SourceSpec) => void;
   onRemove: () => void;
+  /** Avisa si esta fuente tiene argumentos inválidos pendientes (el editor bloquea "Guardar widget" mientras tanto). */
+  onArgErrors?: (alias: string, hasErrors: boolean) => void;
 }) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});     // texto tal cual lo tipea el usuario
   const [argErrors, setArgErrors] = useState<Record<string, string>>({});
+  const hasArgErrors = Object.keys(argErrors).length > 0;
+  const alias = source.alias;
+  useEffect(() => {
+    onArgErrors?.(alias, hasArgErrors);
+    return () => onArgErrors?.(alias, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alias, hasArgErrors]);
   const info = catalog.tools.find((t) => t.name === source.tool);
   const rowSets = info?.outputSchema ? safeRowSets(info.outputSchema) : [];
   const rs = rowSets.find((r) => r.path === source.rowSet);
