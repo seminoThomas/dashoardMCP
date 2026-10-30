@@ -4,6 +4,9 @@ import { formatRangeLabel } from "../lib/dateRange";
 import { sourceChip } from "../lib/sourcePicker";
 import type { WidgetRun } from "../lib/runWidget";
 import type { WidgetConfig } from "../lib/boardTypes";
+import { shouldMountChart } from "../lib/chartMount";
+import { extraRunWarnings } from "../lib/warnings";
+import { WarningsList } from "./WarningsList";
 
 const ChartView = lazy(() => import("./ChartView"));
 
@@ -12,7 +15,7 @@ export type WidgetPhase = { phase: "idle" | "loading" | "ok" | "error"; run?: Wi
 const hhmm = (d: Date) => d.toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" });
 
 export function BoardWidgetCard({
-  widget, state, obsolete, onRefresh, onEdit, onRemove, onMove, canUp, canDown, blocked,
+  widget, state, obsolete, onRefresh, onEdit, onRemove, onMove, canUp, canDown, blocked, active,
 }: {
   widget: WidgetConfig;
   state: WidgetPhase;
@@ -24,6 +27,7 @@ export function BoardWidgetCard({
   canUp: boolean;
   canDown: boolean;
   blocked: boolean;
+  active: boolean;
 }) {
   return (
     <div className={cardClass(widget)}>
@@ -44,12 +48,13 @@ export function BoardWidgetCard({
         <p className="muted">Cargando…</p>
       ) : state.phase === "error" ? (
         <p className="widget-error bad">{state.message}</p>
-      ) : state.phase === "ok" && state.run ? (
+      ) : shouldMountChart({ active, phase: state.phase, hasRun: !!state.run }) && state.run ? (
         <Suspense fallback={<p className="muted">Cargando gráfico…</p>}>
           <ChartView model={state.run.model} />
         </Suspense>
       ) : null}
 
+      {state.run && <WarningsList warnings={extraRunWarnings(state.run)} />}
       {state.run && (
         <p>
           {state.run.sources.map((s) => {

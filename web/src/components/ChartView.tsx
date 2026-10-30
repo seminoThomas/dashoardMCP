@@ -1,18 +1,11 @@
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { ChartModel } from "../lib/chartModel";
 import { formatByUnit } from "../lib/format";
+import { WarningsList } from "./WarningsList";
 
 const color = (index: number) => `var(--series-${(index % 8) + 1})`;
 
-function Warnings({ warnings }: { warnings: ChartModel["warnings"] }) {
-  if (warnings.length === 0) return null;
-  const ordered = [...warnings.filter((w) => w.severity === "warn"), ...warnings.filter((w) => w.severity === "info")];
-  return (
-    <ul className="chart-warnings">
-      {ordered.map((w, i) => <li key={i} className={`chart-warning ${w.severity}`}>{w.message}</li>)}
-    </ul>
-  );
-}
+const Warnings = WarningsList;
 
 export default function ChartView({ model }: { model: ChartModel }) {
   if (model.kind === "empty") {
