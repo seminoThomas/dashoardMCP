@@ -25,3 +25,18 @@ test("nextOrder y cardClass", () => {
   assert.equal(cardClass(w("a", 0, 2)), "card widget span-2");
   assert.equal(cardClass(w("a", 0, 1)), "card widget");
 });
+
+test("moveWidget con order duplicados cambia el orden visual (BAJO-03)", () => {
+  const ws = [w("a", 0), w("b", 0), w("c", 0)];
+  const down = moveWidget(ws, "a", "down");
+  assert.deepEqual(sortedWidgets(down).map((x) => x.id), ["b", "a", "c"]);
+  const up = moveWidget(ws, "c", "up");
+  assert.deepEqual(sortedWidgets(up).map((x) => x.id), ["a", "c", "b"]);
+  assert.equal(new Set(down.map((x) => x.layout.order)).size, 3);       // quedan órdenes distintos
+});
+
+test("moveWidget sin duplicados no toca los órdenes de los demás", () => {
+  const ws = [w("a", 0), w("b", 5), w("c", 9)];
+  const up = moveWidget(ws, "c", "up");
+  assert.deepEqual(up.map((x) => [x.id, x.layout.order]), [["a", 0], ["b", 9], ["c", 5]]);
+});

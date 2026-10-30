@@ -4,6 +4,14 @@ import type { Unit } from "./rowSets";
 import { formatBucket } from "./timeBuckets";
 
 export const seriesKey = (alias: string, path: string): string => `${alias}__${path.replace(/[^A-Za-z0-9_]/g, "_")}`;
+/** Como seriesKey, pero garantiza unicidad dentro de `used` (paths `a.b` y `a_b` o medidas repetidas) con sufijo `__2`, `__3`… y registra la clave. */
+export function uniqueSeriesKey(alias: string, path: string, used: Set<string>): string {
+  const base = seriesKey(alias, path);
+  let key = base;
+  for (let n = 2; used.has(key); n++) key = `${base}__${n}`;
+  used.add(key);
+  return key;
+}
 type Cell = string | number | null;
 export type SeriesView = { key: string; label: string; unit?: Unit; axis: "left" | "right"; alias: string };
 export type ChartModel =

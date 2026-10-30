@@ -25,6 +25,15 @@ test("callToolForWidget 202 → mensaje de aprobación", async (t) => {
   assert.deepEqual(await callToolForWidget("x", {}), { ok: false, error: "La tool requiere aprobación: no se puede usar en un widget" });
 });
 
+test("callToolForWidget 202 con catálogo desactualizado → no dice que requiere aprobación", async (t) => {
+  stubFetch(t, () => json({ status: "approval_required", approval: {} }, 202));
+  const r = await callToolForWidget("x", {}, { catalogStale: true });
+  assert.equal(r.ok, false);
+  const msg = (r as { error: string }).error;
+  assert.ok(!msg.includes("aprobación"), msg);
+  assert.match(msg, /no respondió/);
+});
+
 test("callToolForWidget 404/502 → error del ApiError", async (t) => {
   stubFetch(t, () => json({ message: "no existe" }, 404));
   assert.deepEqual(await callToolForWidget("x", {}), { ok: false, error: "no existe" });

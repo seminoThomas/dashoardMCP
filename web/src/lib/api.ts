@@ -68,10 +68,12 @@ export const boardsApi = {
   remove: (id: string) => api<{ deleted: true }>(`/api/boards/${encodeURIComponent(id)}`, { method: "DELETE" }),
 };
 type CallResponse = { status: "ok"; result: ToolResult } | { status: string };
-export async function callToolForWidget(tool: string, args: Record<string, unknown>): Promise<ToolResult> {
+export const STALE_CATALOG_ERROR = "El MCP no respondió y no se pudo confirmar que la tool sea de lectura. Reintentá en unos minutos.";
+export async function callToolForWidget(tool: string, args: Record<string, unknown>, opts: { catalogStale?: boolean } = {}): Promise<ToolResult> {
   try {
     const res = await api<CallResponse>(`/api/tools/${encodeURIComponent(tool)}/call`, { method: "POST", body: { args } });
     if (res.status === "ok") return (res as { result: ToolResult }).result;
+    if (res.status === "approval_required" && opts.catalogStale) return { ok: false, error: STALE_CATALOG_ERROR };   // el servidor falla cerrado con el catálogo viejo
     if (res.status === "approval_required") return { ok: false, error: "La tool requiere aprobación: no se puede usar en un widget" };
     return { ok: false, error: "La tool no devolvió un resultado de lectura" };
   } catch (err) {

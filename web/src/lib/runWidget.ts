@@ -1,6 +1,6 @@
 import { aggregateRows, resolveAgg, type AggName } from "./aggregate";
 import type { WidgetInput } from "./boardTypes";
-import { buildChartModel, seriesKey, type ChartModel } from "./chartModel";
+import { buildChartModel, uniqueSeriesKey, type ChartModel } from "./chartModel";
 import { flattenRows, unpivotRows, type Row } from "./flatten";
 import { humanizeKey } from "./format";
 import { NO_DATA_KEY, outerJoin, type JoinInput, type SeriesMeta, type Warning } from "./join";
@@ -67,6 +67,7 @@ export async function runWidget(widget: WidgetInput, deps: RunDeps): Promise<Wid
   }
   const keyLabel = key.kind === "time" ? GRAIN_WORD[usedGrain!] : key.by;
   const prefix = widget.sources.length > 1;
+  const usedKeys = new Set<string>();                                  // BAJO-02: claves de serie únicas en todo el widget
 
   for (const u of usable) {
     const { s, rs, result, index } = u;
@@ -81,7 +82,7 @@ export async function runWidget(widget: WidgetInput, deps: RunDeps): Promise<Wid
       const urows: Row[] = unpivotRows(rows[0], rs.columns, paths);
       const units = paths.map((p) => rs.columns.find((c) => c.path === p)?.unit);
       const unit = units.every((x) => x === units[0]) ? units[0] : undefined;                 // R-47
-      const series: SeriesMeta = { key: seriesKey(s.alias, "valor"), alias: s.alias, path: "valor", label: `${prefix ? `${s.alias} · ` : ""}Valor`,
+      const series: SeriesMeta = { key: uniqueSeriesKey(s.alias, "valor", usedKeys), alias: s.alias, path: "valor", label: `${prefix ? `${s.alias} · ` : ""}Valor`,
         ...(unit ? { unit } : {}), additive: unit === "count" || unit === "mxn" };
       const agg = aggregateRows(urows, (r) => String(r.metrica), [{ path: "valor", agg: "sum" }]);
       const hasKey = key.kind === "dimension" && key.by === "metrica";
@@ -95,7 +96,7 @@ export async function runWidget(widget: WidgetInput, deps: RunDeps): Promise<Wid
       if (r.warning) warnings.push(w("non_additive_agg", "info", `La medida "${label}" es una tasa: se usó promedio en lugar de suma.`, s.alias));
       const counting = r.agg === "count" || r.agg === "count_distinct";
       const series: SeriesMeta = {
-        key: seriesKey(s.alias, m.path), alias: s.alias, path: m.path, label: `${prefix ? `${s.alias} · ` : ""}${label}`,
+        key: uniqueSeriesKey(s.alias, m.path, usedKeys), alias: s.alias, path: m.path, label: `${prefix ? `${s.alias} · ` : ""}${label}`,
         ...(counting ? { unit: "count" as const } : col?.unit ? { unit: col.unit } : {}),
         additive: counting || r.agg === "sum",
       };

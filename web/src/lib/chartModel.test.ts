@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildChartModel, seriesKey } from "./chartModel";
+import { buildChartModel, seriesKey, uniqueSeriesKey } from "./chartModel";
 import type { JoinedTable } from "./join";
 
 const ser = (key: string, over: Record<string, unknown> = {}) => ({ key, alias: over.alias as string ?? "a", path: "v", label: key, additive: true, ...over });
@@ -157,4 +157,22 @@ test("tabla recorta a maxTableRows con nulls intactos", () => {
   const small = jt({ keyKind: "dimension", keyLabel: "x", grain: undefined, rows: dimrows(10), series: [ser("s")] });
   const ms = buildChartModel(small, "table");
   if (ms.kind === "table") assert.equal(ms.truncated, false);
+});
+
+test("seriesKey colisiona entre a.b y a_b; uniqueSeriesKey las separa", () => {
+  assert.equal(seriesKey("s", "a.b"), seriesKey("s", "a_b"));       // el defecto: misma clave
+  const used = new Set<string>();
+  const k1 = uniqueSeriesKey("s", "a.b", used);
+  const k2 = uniqueSeriesKey("s", "a_b", used);
+  const k3 = uniqueSeriesKey("s", "a.b", used);
+  assert.equal(k1, "s__a_b");                                         // sin colisión no cambia la forma de la clave
+  assert.equal(new Set([k1, k2, k3]).size, 3);
+  assert.ok(used.has(k1) && used.has(k2) && used.has(k3));
+});
+
+test("uniqueSeriesKey: el sufijo tampoco choca con una clave natural existente", () => {
+  const used = new Set<string>(["s__a_b__2"]);
+  const k1 = uniqueSeriesKey("s", "a.b", used);
+  const k2 = uniqueSeriesKey("s", "a_b", used);
+  assert.equal(new Set([k1, k2, "s__a_b__2"]).size, 3);
 });

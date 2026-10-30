@@ -51,3 +51,13 @@ test("formatByUnit", () => {
   assert.equal(formatByUnit(500, "ms"), "500 ms");
   assert.equal(formatByUnit(1.5, "h"), "1.5 h");
 });
+
+test("humanizeKey: claves del prototipo no devuelven funciones", () => {
+  for (const k of ["constructor", "toString", "valueOf", "hasOwnProperty", "__proto__"]) {
+    const out = humanizeKey(k);
+    assert.equal(typeof out, "string", k);
+    assert.ok(!out.includes("native code"), k);
+  }
+  assert.equal(humanizeKey("constructor"), "Constructor");
+  assert.equal(humanizeKey("total_eventos"), "Total de eventos");
+});

@@ -134,15 +134,14 @@ const capitalize = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : 
 const humanize = (s: string) => capitalize(s.replace(/_+/g, " ").trim());
 
 export function domainLabel(domain: string): string {
-  return DOMAIN_LABELS[domain] ?? humanize(domain);
+  return Object.hasOwn(DOMAIN_LABELS, domain) ? DOMAIN_LABELS[domain] : humanize(domain);
 }
 
 /** Etiqueta para mostrar: title del MCP → diccionario → nombre sin prefijo de dominio, legible. */
 export function toolLabel(tool: { name: string; title?: string }): string {
   const title = tool.title?.trim();
   if (title) return title;
-  const known = TOOL_TITLES[tool.name];
-  if (known) return known;
+  if (Object.hasOwn(TOOL_TITLES, tool.name)) return TOOL_TITLES[tool.name];
   const i = tool.name.indexOf("__");
   return humanize(i >= 0 ? tool.name.slice(i + 2) : tool.name);
 }

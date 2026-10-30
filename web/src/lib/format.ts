@@ -16,7 +16,7 @@ const LABELS: Record<string, string> = {
 };
 
 export function humanizeKey(key: string): string {
-  if (LABELS[key]) return LABELS[key];
+  if (Object.hasOwn(LABELS, key)) return LABELS[key];
   const words = key
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .replace(/[_-]+/g, " ")

@@ -71,3 +71,9 @@ test("tool-titles.json (openspec/changes/widget-builder-ux) no diverge del dicci
   assert.deepEqual(json.domains, DOMAIN_LABELS);
   assert.deepEqual(json.tools, TOOL_TITLES);
 });
+
+test("domainLabel/toolLabel: nombres del prototipo no devuelven funciones", () => {
+  assert.equal(domainLabel("constructor"), "Constructor");
+  assert.equal(typeof toolLabel({ name: "toString" }), "string");
+  assert.equal(toolLabel({ name: "toString" }), "ToString");
+});
