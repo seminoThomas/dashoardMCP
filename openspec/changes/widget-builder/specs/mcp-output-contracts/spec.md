@@ -9,7 +9,7 @@ Lotes: L1 (infraestructura + 10 tools de los widgets actuales), L6 (resto de lec
 
 ## Convenciones del documento
 
-- Archivo nuevo `src/outputContracts.ts`. Importa **`import { z } from "zod/v4"`** (NO `"zod"`: v3 no emite keywords custom). `opsCatalog.ts` sigue en zod v3 y NO se toca.
+- Archivo nuevo `src/outputContracts.ts` (solo helpers, funciones planas; R-01). Los contratos por dominio viven en `src/contracts/<dominio>.ts`, los helpers compartidos entre dominios (`text`, `piiText`, `identifier`, `pctRate`, `rango`, `statsS`, `muestra`, `sessionRow`) en `src/contracts/shared.ts`, y las tablas `OUTPUT_CONTRACTS` / `OPAQUE_TOOLS` + `outputSchemaFor` en `src/contracts/index.ts` (R-11: evita el ciclo ESM `outputContracts → contracts/* → outputContracts`; `outputContracts.ts` NO las reexporta). Importa **`import { z } from "zod/v4"`** (NO `"zod"`: v3 no emite keywords custom). `opsCatalog.ts` sigue en zod v3 y NO se toca.
 - Los tests viven en `src/outputContracts.test.ts` (`node:test` + `node:assert/strict`, imports con extensión `.js`, títulos en español) y **DEBEN agregarse a la lista explícita de `npm test`** en `package.json` línea `"test"`.
 - "Tool contratada" = tiene entrada en `OUTPUT_CONTRACTS`. "Tool opaca" = entrada en `OPAQUE_TOOLS` (solo lecturas) o cualquier escritura (usa `opaqueContract` implícito).
 - Ejemplos JSON basados en `live-shapes.md`; los valores numéricos son ilustrativos y no contienen datos personales.
@@ -21,7 +21,7 @@ Lotes: L1 (infraestructura + 10 tools de los widgets actuales), L6 (resto de lec
 | `x-role` | propiedad hoja | `"time"` \| `"dimension"` \| `"measure"` | Rol en el cruce |
 | `x-unit` | hoja `measure` | `"count"` \| `"pct"` \| `"mxn"` \| `"ms"` \| `"s"` \| `"h"` \| `"score"` | Unidad (cerrada) |
 | `x-agg-default` | hoja `measure` | `"sum"` \| `"avg"` \| `"min"` \| `"max"` \| `"count"` | Agregación por defecto |
-| `x-additive` | hoja `measure` | `false` (ausente = aditiva) | `false` ⇒ tasa/percentil/promedio: no se suma |
+| `x-additive` | hoja `measure` | `false` (ausente = aditiva) | `false` ⇒ tasa/percentil/promedio: no se suma. Solo se emite cuando la medida NO es aditiva (R-05) |
 | `x-numeric-string` | hoja `measure` | `true` | El valor llega como string numérico (ej. `amount` de deals) |
 | `x-grain` | hoja `time` o `x-key` | `"hour"` \| `"day"` \| `"week"` | La fecha YA viene agrupada a ese grano |
 | `x-tz` | hoja `time` o `x-key` | `"utc"` \| `"cdmx"` (ausente = `"cdmx"`) | Huso con el que n8n bucketizó |
@@ -29,10 +29,12 @@ Lotes: L1 (infraestructura + 10 tools de los widgets actuales), L6 (resto de lec
 | `x-key` | nodo mapa (con `x-rows`) | `{ "name": string, "x-role": "time"\|"dimension", "x-grain"?, "x-tz"? }` | Nombre y rol de la clave del mapa |
 | `x-value-name` | nodo mapa de escalares | string (default `"valor"`) | Nombre de la columna valor |
 | `x-flag` | hoja booleana/nullable | `"partial"` | Esta hoja indica muestra parcial/truncada |
-| `x-partial-when` | hoja con `x-flag` | `true` (default) \| `false` \| `"non-null"` | Valor que significa "parcial" |
+| `x-partial-when` | hoja con `x-flag` | `true` (default) \| `false` \| `"non-null"` | Valor que significa "parcial". Solo se emite cuando el valor NO es `true` (R-04) |
 | `x-requires-one-of` | raíz del `outputSchema` | `string[][]` (ej. `[["session_id","phone"]]`) | Args "uno u otro" que el `inputSchema` no declara |
 | `x-pii` | hoja o propiedad | `true` | Datos personales: no se ofrece como dimensión sin aviso |
 | `x-shape` | raíz del `outputSchema` | `"opaque"` | Tool sin contrato de datos |
+
+El vocabulario es **cerrado**: NO se emite `x-contract` ni ninguna otra clave `x-*` fuera de esta tabla (R-09). La raíz solo lleva `x-shape` (opacas) o `x-requires-one-of` cuando corresponde.
 
 ---
 
@@ -40,32 +42,36 @@ Lotes: L1 (infraestructura + 10 tools de los widgets actuales), L6 (resto de lec
 
 ### Requirement: MOC-01 Helpers de contrato en `src/outputContracts.ts`
 
-El módulo MUST exportar exactamente estos helpers (todos devuelven schemas zod v4 permisivos y aplican `.meta({...})`):
+`src/outputContracts.ts` MUST exportar estos helpers como **funciones planas** (R-01; no namespaces `role.*`/`cell.*`). Todos devuelven schemas zod v4 permisivos y aplican `.meta({...})`:
 
 ```ts
 export const UNITS = ["count","pct","mxn","ms","s","h","score"] as const;
 export type Unit = (typeof UNITS)[number];
 export type Grain = "hour" | "day" | "week";
+export type Tz = "utc" | "cdmx";
 export type Agg = "sum" | "avg" | "min" | "max" | "count";
 
-export function time(opts?: { grain?: Grain; tz?: "utc" | "cdmx" }): z.ZodType;           // string, nullish, x-role:"time"
+export function time(opts?: { grain?: Grain; tz?: Tz }): z.ZodType;                       // string, nullish, x-role:"time"
 export function dimension(opts?: { pii?: boolean }): z.ZodType;                          // string|number|boolean, nullish, x-role:"dimension"
 export function measure(unit: Unit, opts?: { agg?: Agg; additive?: boolean }): z.ZodType; // number, nullish, x-role:"measure", x-unit
-export function measureFromString(unit: Unit, opts?: { agg?: Agg }): z.ZodType;          // string|number, nullish, + x-numeric-string:true
+export function measureFromString(unit: Unit, opts?: { agg?: Agg; additive?: boolean }): z.ZodType; // string|number, nullish, + x-numeric-string:true
 export function partialFlag(when?: true | false | "non-null"): z.ZodType;                // boolean|string|null, nullish, x-flag:"partial"
 export function rowsArray(id: string, label: string, item: z.ZodObject): z.ZodType;      // z.array(item).nullish() + x-rows
-export function rowsMap(id: string, label: string, key: { name: string; role: "time"|"dimension"; grain?: Grain; tz?: "utc"|"cdmx" }, value: z.ZodType, valueName?: string): z.ZodType; // z.record(z.string(), value).nullish() + x-rows + x-key
+export function rowsMap(id: string, label: string, key: { name: string; role: "time"|"dimension"; grain?: Grain; tz?: Tz }, value: z.ZodType, valueName?: string): z.ZodType; // z.record(z.string(), value).nullish() + x-rows + x-key
 export function rowsRecord(id: string, label: string, shape: Record<string, z.ZodType>): z.ZodType; // z.looseObject(shape).nullish() + x-rows
 export function obj(shape: Record<string, z.ZodType>): z.ZodObject;                      // SIEMPRE z.looseObject
 export function requiresOneOf<T extends z.ZodType>(schema: T, groups: string[][]): T;    // .meta({"x-requires-one-of": groups})
+export function pii<T extends z.ZodType>(s: T): T;                                       // .meta({"x-pii": true})
 export function envelope(data: z.ZodType): z.ZodObject;
 export const opaqueContract: z.ZodObject;                                                // envelope(z.unknown()) + x-shape:"opaque"
-export const OUTPUT_CONTRACTS: Record<string, z.ZodObject>;
-export const OPAQUE_TOOLS: Record<string, string>;                                       // toolName -> motivo (no vacío)
-export function outputSchemaFor(toolName: string): z.ZodObject;                          // contrato | opaqueContract
 ```
 
-- `x-pii` se aplica con `dimension({pii:true})` y, para strings de texto libre no-dimensión, con `pii(schema)` (helper extra: `export function pii<T extends z.ZodType>(s: T): T` → `.meta({"x-pii": true})`).
+`OUTPUT_CONTRACTS`, `OPAQUE_TOOLS` y `outputSchemaFor` NO se exportan desde este módulo: viven en `src/contracts/index.ts` (ver MOC-06 y R-11).
+
+- **Composición de la meta (R-06):** los helpers se construyen como `.nullable().meta(M).optional()` (semánticamente `nullish`, pero así las claves `x-*` quedan a nivel de PROPIEDAD y no dentro de una rama `anyOf`). El extractor del Dashboard acepta propiedad o rama `anyOf`.
+- **Metadatos mínimos (R-05):** `x-additive:false` se emite SOLO si la medida no es aditiva (por defecto son aditivas `count` y `mxn`; el resto no); `x-agg-default` se emite SOLO si se pasó `agg`; `x-tz` se emite SOLO si se pasó `tz` (ausente = `cdmx`); `x-grain` SOLO si se pasó `grain`.
+- `x-role` en `x-key` usa la clave `"x-role"` (R-02); `x-rows` es `{id,label}` SIN `kind` (R-03): el front deriva el tipo del nodo (array → `type:"array"`; mapa → `additionalProperties` objeto y `x-key`; record → objeto con `properties`).
+- `x-pii` se aplica con `dimension({pii:true})` y, para strings de texto libre no-dimensión, con `pii(schema)`. Los identificadores (`_id`, `*_id`, `folio*`) que n8n manda como string o número usan el helper `identifier()` de `contracts/shared.ts` (sin `x-role`; `identifier({pii:true})` agrega `x-pii`).
 - `envelope(data)` MUST ser `z.looseObject({ ok: z.boolean(), data: data.nullish(), error: z.string().nullish(), trace_id: z.string().nullish(), took_ms: z.number().nullish(), job_id: z.string().nullish() })`.
 - Ningún helper MUST usar `z.object(...)` ni `.strict()`; todo objeto de salida es `z.looseObject` (o `obj`).
 - Todo campo observado `null` en `live-shapes.md` MUST ser `nullish` (los helpers ya lo son). Los números MUST ser `z.number()` (nunca `.int()`).
@@ -157,11 +163,11 @@ Todo contrato (y `opaqueContract`) MUST aceptar, con `ok:true`, estas formas de 
 
 ### Requirement: MOC-05 Contratos de las 10 tools de los widgets actuales (L1)
 
-`OUTPUT_CONTRACTS` MUST contener exactamente estas 10 entradas en L1, con los row sets (`x-rows`) indicados. `path` derivado = `data.` + nombre de propiedad. Todos los campos listados son `nullish`; campos no listados se toleran por `looseObject`.
+`OUTPUT_CONTRACTS` (en `src/contracts/index.ts`, R-11) MUST contener estas 10 entradas en L1, con los row sets (`x-rows`) indicados (en el código actual la tabla contiene además las de L6; ver MOC-10). `path` derivado = `data.` + nombre de propiedad. Todos los campos listados son `nullish`; campos no listados se toleran por `looseObject`. `session_id` lleva `x-pii:true` en toda fila de sesión (decisión de Thomas, R-12). Los ids/labels de los row sets son los de esta tabla (R-08); los labels que la tabla no fija son los de `design.md §2.5`.
 
 | Tool | Row sets (`id` → ruta, kind) | Columnas con rol |
 |---|---|---|
-| `conversations__sessions_active` | `items` → `data.items` (array, "Sesiones") | `session_id` dim · `telefono` dim **pii** · `etapa` dim · `etapa_detalle` dim · `estado_fsm` dim · `sla` dim · `ultimo_evento_en` time. Escalares: `total` measure count, `ventana_horas` measure h |
+| `conversations__sessions_active` | `items` → `data.items` (array, "Sesiones") | `session_id` dim **pii** (R-12; sigue con `x-role:"dimension"`, solo `count_distinct`) · `telefono` dim **pii** · `etapa` dim · `etapa_detalle` dim · `estado_fsm` dim · `sla` dim · `ultimo_evento_en` time. Escalares: `total` measure count, `ventana_horas` measure h |
 | `conversations__intents_distribution` | `items` → `data.items` (array, "Intenciones") | `intencion` dim · `periodo` time `x-tz:"utc"` · `count` measure count. `total` measure count, `group_by` string |
 | `crm__pipeline_stats` | `por_etapa` → `data.por_etapa` (map, key `{name:"etapa",role:"dimension"}`, valor objeto) · `por_moneda` → `data.deals_por_moneda` (map, key `{name:"moneda",role:"dimension"}`, valor escalar `measure("count")`) | por_etapa: `count` measure count, `monto` measure mxn. `total_deals_en_pagina` count, `monto_total` mxn, `moneda_detectada` dim, `alerta_moneda_mixta` string, `pagina_completa` `partialFlag(false)` |
 | `obs__metrics_funnel` | `funnel` → `data` (record, "Embudo"; ver reglas de modelado) | record con `sesiones_totales`, `leads_identificados`, `leads_registrados_hubspot`, `cotizaciones_enviadas` (measure count) y `tasa_lead_a_registro_pct`, `tasa_registro_a_cotizacion_pct` (measure pct, agg avg, additive false) |
@@ -170,9 +176,12 @@ Todo contrato (y `opaqueContract`) MUST aceptar, con `ok:true`, estas formas de 
 | `obs__metrics_handoff_rate` | `resumen` (record: `sesiones`, `derivadas_a_humano`, `con_propuesta` count; `tasa_derivacion_pct` pct avg additive false) · `por_dia` → `data.por_dia` (map, key `{name:"dia",role:"time",grain:"day",tz:"cdmx"}`, valor `{sesiones count, derivadas count, tasa_pct pct avg additive false}`) · `por_intencion_inicial` (map, key `{name:"intencion",role:"dimension"}`, mismo valor) · `motivos` → `data.motivos_de_derivacion` (map, key `{name:"motivo",role:"dimension"}`, valor escalar `measure("count")`) | — |
 | `obs__errors_list` | `errores` → `data.errores` (array, "Errores") · `por_workflow` → `data.por_workflow` (map, key `{name:"workflow",role:"dimension"}`, valor `measure("count")`) | errores: `execution_id` dim · `workflow` dim · `workflow_id` dim · `inicio` time · `fin` time · `modo` dim · `nodo_con_error` dim · `mensaje` string. `total` count. `muestra.parcial` `partialFlag()`, `muestra.ejecuciones_con_error_leidas` count |
 | `obs__ai_runs` | `por_agente` → `data.por_agente` (array, "Agentes") | `agente` dim · `workflow_id` dim · `corridas`, `exitosas`, `fallidas`, `usaron_modelo_de_respaldo` count · `tasa_respaldo_pct` pct avg additive false · `duracion.{cantidad count, promedio_s/p50_s/p90_s/max_s s avg additive false}` · `muestra.parcial` `partialFlag()` · `errores_modelo_principal` z.record(string, number) SIN `x-rows` · `ultimas` z.array(looseObject) SIN `x-rows` |
-| `delivery__deliveries_list` | `entregas` → `data.entregas` (array, "Entregas") · `por_accion` → `data.por_accion` (map, key `{name:"accion",role:"dimension"}`, valor `measure("count")`) · `por_desenlace` → `data.por_desenlace` (map, key `{name:"desenlace",role:"dimension"}`, valor `measure("count")`) | entregas: `timestamp` time · `session_id` dim · `telefono` dim **pii** · `accion` dim · `desenlace` dim · `respuesta` string **pii**. `total`, `sesiones` count. `truncado` `partialFlag()` |
+| `delivery__deliveries_list` | `entregas` → `data.entregas` (array, "Entregas") · `por_accion` → `data.por_accion` (map, key `{name:"accion",role:"dimension"}`, valor `measure("count")`) · `por_desenlace` → `data.por_desenlace` (map, key `{name:"desenlace",role:"dimension"}`, valor `measure("count")`) | entregas: `timestamp` time · `session_id` dim **pii** · `telefono` dim **pii** · `accion` dim · `desenlace` dim · `respuesta` string **pii**. `total`, `sesiones` count. `truncado` `partialFlag()` |
 
 Reglas de modelado (aplican a todas):
+- **Sin row sets anidados (R-07):** `ultimas` y `errores_modelo_principal` de `obs__ai_runs` NO llevan `x-rows`; el extractor NO desciende dentro de un array ni de un mapa buscando row sets, no hay columnas heredadas y el `rowSet` persistido nunca contiene `[]` ni `{}`. Solo se desciende desde un **record** hacia sus propiedades mapa/array (caso `resumen` de `handoff_rate`).
+- **Record `resumen` solo donde la tabla lo lista (R-08):** `sessions_active`, `errors`, `deliveries` y `pipeline` NO declaran un record `resumen` ni ids `embudo`/`deals_por_moneda`/`por_intencion_inicial` extra más allá de los de la tabla.
+- **`x-partial-when` (R-04):** solo se emite cuando la polaridad no es `true`; por ejemplo `pagina_completa` lleva `"x-partial-when":false` y `next_cursor` `"non-null"`, mientras que `muestra.parcial` solo lleva `"x-flag":"partial"`.
 - Los row sets de tipo **record** se declaran con `rowsRecord(id, label, shape)` sobre un campo sintético; como `data` mismo es el objeto de escalares, el schema de `data` MUST ser `rowsRecord("funnel","Embudo",{...})` (id `funnel`, ruta derivada `data`). Para `handoffs_response_time` el id es `tiempos` (ruta `data`).
 - `obs__metrics_handoff_rate` mezcla un record en `data` (`resumen`, ruta `data`) con mapas en propiedades: el schema de `data` es `rowsRecord("resumen","Resumen",{sesiones,..., por_dia: rowsMap(...), por_intencion_inicial: rowsMap(...), motivos_de_derivacion: rowsMap(...)})`; el extractor (WDP-01) MUST aplanar solo las propiedades escalares del record y descender por las demás buscando row sets anidados.
 - Las claves de mapas se declaran con `additionalProperties` (zod `z.record(z.string(), ...)`), nunca enumeradas.
@@ -217,7 +226,9 @@ Reglas de modelado (aplican a todas):
 
 ### Requirement: MOC-06 Tools sin contrato: schema opaco explícito y exhaustividad
 
-Toda tool de `READ_ONLY_TOOLS` (`src/readOnlyOps.ts`) MUST estar en `OUTPUT_CONTRACTS` XOR `OPAQUE_TOOLS` (con motivo no vacío). Toda tool NO de lectura (escritura) MUST usar `opaqueContract` y NO aparece en `OPAQUE_TOOLS`. `outputSchemaFor(name)` MUST devolver el contrato, o `opaqueContract` si es opaca/escritura, y MUST lanzar `Error("Tool desconocida: <name>")` si no está en el catálogo. En L1, `OPAQUE_TOOLS` lista las lecturas aún no contratadas (con motivo `"pendiente L6"` o `"STUB: n8n no implementó la op"` o `"TXT: catálogo sin sentido de gráfico"`).
+Toda tool de `READ_ONLY_TOOLS` (`src/readOnlyOps.ts`) MUST estar en `OUTPUT_CONTRACTS` XOR `OPAQUE_TOOLS` (con motivo no vacío). Ambas tablas, junto con `outputSchemaFor`, viven en `src/contracts/index.ts` (R-11), no junto a los helpers. `OPAQUE_TOOLS` es un **`Record<string, string>`** (nombre → motivo; R-10), no un `Map`. Toda tool NO de lectura (escritura) MUST usar `opaqueContract` y NO aparece en `OPAQUE_TOOLS`. `outputSchemaFor(name)` MUST devolver el contrato, o `opaqueContract` si es opaca/escritura, y MUST lanzar `Error("Tool desconocida: <name>")` si no está en el catálogo. Los motivos válidos son strings no vacíos: `"pendiente L6"` (solo en L1, transitorio), `"STUB: n8n no implementó la op"`, `"TXT: catálogo sin sentido de gráfico"`, `"TXT: registro único que requiere id (sin sentido de gráfico)"` (registros `*_get`, empieza con `TXT:` para cumplir el cierre de L6) y `"forma no observada"`.
+
+**Conteos (R-13), verificados contra el código el 2026-10-30:** el catálogo tiene 95 tools = **82 lecturas + 13 escrituras** (las "81" de `live-shapes.md` son las lecturas no asíncronas; la 82.ª es `vehicles__vehicles_market_range`, `async`). Las lecturas se reparten entre contratadas y opacas: en `main` del MCP hay **22 contratadas y 60 opacas**; en la rama `feat/contracts-observed` (3 contratos más, ver MOC-10) hay **25 contratadas y 57 opacas**. La cifra "72 opacas" solo era válida al cierre de L1 (10 contratadas) y el comentario `82 lecturas − 10 contratadas = 72` de `index.ts` en `main` quedó desactualizado. El test de exhaustividad verifica la partición sin depender de un número fijo.
 
 Test de exhaustividad (patrón de `readOnlyOps.test.ts:14-27`): (a) toda lectura del catálogo está en exactamente una lista; (b) ninguna lista referencia tools inexistentes; (c) `OPAQUE_TOOLS` no contiene escrituras; (d) toda motivo es string no vacío; (e) al cierre de L6, ningún motivo es `"pendiente L6"`.
 
@@ -298,7 +309,22 @@ Cada tool contratada que trunque, pagine o muestree MUST marcar su flag con `par
 
 ### Requirement: MOC-10 Contratos del resto de lecturas no-STUB (L6)
 
-En L6, en tandas por dominio con prioridad: `handoff__handoffs_sentiment_trend` (`items` array con `periodo` time `x-tz:"utc"` `x-grain:"day"`, `sentimiento` dim, `count` measure), `conversations__sessions_list`, `crm__tickets_list`, `crm__deals_list` (`amount` con `measureFromString("mxn")`), `handoff__handoffs_list`/`handoffs_stats` (`items` con la clave de dimensión según `group_by`: se declaran `motivo` y `sentimiento` ambos como `dimension`), `intake__*`, `crm__*_list` de actividades, `jira__issues_search`, `obs__flow_*`, `followup__followups_missing_folio`, `delivery__quotes_time_to_quote`, `handoff__handoffs_error_rate`. Las tools con forma no observada (`items: []` en `live-shapes.md`) MUST re-sondearse con otro rango antes de contratarse, o quedar en `OPAQUE_TOOLS` con motivo `"forma no observada"`.
+En L6, en tandas por dominio con prioridad: `handoff__handoffs_sentiment_trend` (`items` array con `periodo` time, `sentimiento` dim, `count` measure; la versión observada el 30/10 NO fija `x-tz`/`x-grain`, ver abajo), `conversations__sessions_list`, `crm__tickets_list`, `crm__deals_list` (`amount` con `measureFromString("mxn")`), `handoff__handoffs_list`/`handoffs_stats` (`items` con la clave de dimensión según `group_by`; en la forma observada se declara `motivo`), `intake__*`, `crm__*_list` de actividades, `jira__issues_search`, `obs__flow_*`, `followup__followups_missing_folio`, `delivery__quotes_time_to_quote`, `handoff__handoffs_error_rate`. Las tools con forma no observada (`items: []` en `live-shapes.md`) MUST re-sondearse con otro rango antes de contratarse, o quedar en `OPAQUE_TOOLS` con motivo `"forma no observada"`.
+
+**Contratos con la forma observada del 2026-10-30 (`live-shapes-2.md`), rama `feat/contracts-observed` (commit `cdf3ea3`, worktree `MCP-wt-contracts`; NO están todavía en `main` del MCP, donde esas tres tools figuran como opacas con motivo `"forma no observada"`; pendiente de merge, que decide Thomas):**
+
+| Tool | Row set (`id` → ruta, kind) | Columnas con rol |
+|---|---|---|
+| `handoff__handoffs_stats` | `items` → `data.items` (array, "Handoffs por grupo") | `motivo` dim · `count` measure count. Escalares: `group_by` string, `total_eventos`, `excluidos_sin_campo` count. La clave de agrupación del item sigue a `group_by`: solo se declara `motivo` (el item es `looseObject`; la clave de `items` según `group_by` está sin confirmar contra producción) |
+| `handoff__handoffs_sentiment_trend` | `items` → `data.items` (array, "Tendencia de sentimiento") | `periodo` time **sin** `x-grain` ni `x-tz` (formato/huso observado no ISO, sin confirmar) · `sentimiento` dim · `count` measure count. Escalares: `interval` string, `total_eventos`, `excluidos_sin_campo` count |
+| `followup__followups_list` | `items` → `data.items` (array, "Seguimientos") | `session_id` dim **pii** · `telefono` pii · `timestamp` time · `payload` objeto (no es row set) con `etapa`, `etapa_detalle` dim e `identificador_extraido` pii. Escalar: `total` count |
+
+Estas tres MUST quitarse de `OPAQUE_TOOLS` en la misma rama (el test de exhaustividad lo exige) y sus fixtures MUST validar contra el contrato.
+
+#### Scenario: contratos observados (rama `feat/contracts-observed`)
+- GIVEN `OUTPUT_CONTRACTS` en `feat/contracts-observed`
+- WHEN se serializan `handoff__handoffs_stats`, `handoff__handoffs_sentiment_trend` y `followup__followups_list`
+- THEN cada una tiene `x-rows` con id `items`; `periodo` de la tendencia tiene `x-role:"time"` y NO tiene `x-tz` ni `x-grain`; y `followups_list.items.items.properties.session_id` tiene `x-pii:true`
 
 #### Scenario: deals con monto string
 - GIVEN `OUTPUT_CONTRACTS["crm__deals_list"]`
@@ -308,7 +334,7 @@ En L6, en tandas por dominio con prioridad: `handoff__handoffs_sentiment_trend` 
 #### Scenario: cierre de L6
 - GIVEN el test de exhaustividad en L6
 - WHEN corre
-- THEN las únicas opacas son STUB/TXT/"forma no observada" con motivo, y ninguna dice `"pendiente L6"`
+- THEN las únicas opacas son STUB/TXT/"forma no observada" con motivo, y ninguna dice `"pendiente L6"` (en `main`: 60 opacas; con `feat/contracts-observed`: 57, ver MOC-06)
 
 ---
 
@@ -336,5 +362,5 @@ En L6, en tandas por dominio con prioridad: `handoff__handoffs_sentiment_trend` 
 | MOC-07 x-requires-one-of | | helper | | | | | X |
 | MOC-08 flags y PII | | X (las 10) | | | | | X |
 | MOC-09 mock alineado | | X | | | | | X |
-| MOC-10 resto de lecturas | X (formas) | | | | | | X |
+| MOC-10 resto de lecturas | X (formas) | | | | | | X (+ 3 contratos observados en `feat/contracts-observed`, sin mergear) |
 | MOC-11 piso SDK | | X | | | | | |

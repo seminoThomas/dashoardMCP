@@ -8,19 +8,24 @@ Repo: `C:\Users\Thomas\Desktop\Lambda\Anepsa\MCP`. Rama `feat/output-contracts`.
 
 ### Requirement: MTR-01 Registro de una tool por op del catálogo vía `registerTool`
 
-`registerTools(server: McpServer): void` (misma firma exportada de `src/registerTools.ts`) MUST registrar **una tool por cada op de `opsCatalog`** (95 en total) usando **`server.registerTool(name, config, cb)`** y NO `server.tool(...)`. El nombre es `toolNameFor(domain.name, opDef.op)`. El `config` MUST ser:
+`registerTools(server: McpServer, call: CallN8n = callN8n): void` (el 2.º parámetro es opcional y retrocompatible: permite inyectar un `callN8n` falso en los escenarios; R-15) MUST registrar **una tool por cada op de `opsCatalog`** (≥ 95; hoy 95) usando **`server.registerTool(name, config, cb)`** y NO `server.tool(...)`. El nombre es `toolNameFor(domain.name, opDef.op)`. El `config` MUST ser:
 
 ```ts
 {
+  title: titleFor(toolName),                     // nombre legible en español (src/toolTitles.ts); lo lee el Dashboard como ToolInfo.title
   description,                                   // igual que hoy (con la nota "Operación asíncrona" si opDef.async)
   inputSchema: opDef.params,                     // SOLO si Object.keys(opDef.params).length > 0; si no, la clave se OMITE
-  outputSchema: outputSchemaFor(toolName),       // SIEMPRE (contrato u opaco)
+  outputSchema: outputSchemaFor(toolName),       // contrato u opaco; se OMITE solo con el interruptor MCP_OUTPUT_SCHEMAS=off
   annotations: { readOnlyHint: isReadOnlyTool(toolName) },
 }
 ```
 
 El callback MUST conservar la rama: con params → `(args) => handle(args)`; sin params → `() => handle({})` (con `registerTool` y sin `inputSchema` el callback recibe `(extra)`, que se ignora).
-(Previously: `server.tool(name, description, params, annotations, handle)` / `server.tool(name, description, annotations, () => handle({}))`, sin `outputSchema`.)
+
+**Interruptor de rollback `MCP_OUTPUT_SCHEMAS=off`.** Si `process.env.MCP_OUTPUT_SCHEMAS`, sin espacios y sin distinguir mayúsculas, vale `off`, `registerTools` MUST registrar todas las tools como antes de los contratos: SIN `outputSchema` y devolviendo solo `content` + `isError` (SIN `structuredContent`). Cualquier otro valor, o la variable ausente, deja los contratos activos (comportamiento por defecto, "SIEMPRE" en el sentido de que no hay otra forma de omitirlo). Se evalúa **al registrar** (no al importar): el modo HTTP crea un `McpServer` por request, así que cambiar la variable y reiniciar basta, sin redeploy de código. En ambos modos los nombres y los `readOnlyHint` son idénticos.
+(Previously: `server.tool(name, description, params, annotations, handle)` / `server.tool(name, description, annotations, () => handle({}))`, sin `outputSchema`, sin `title` y sin interruptor.)
+
+> Nota de ubicación (verificada con git el 2026-10-30): el interruptor `MCP_OUTPUT_SCHEMAS`, `outputSchemasEnabled()` y `toLegacyCallToolResult` ya están en `main` del MCP (merge `e8b07ad`). El campo `title` (`titleFor`, `src/toolTitles.ts`) todavía NO está en `main`: vive en las ramas `feat/dashboard-contracts` (commit `c0c99f0`, worktree `MCP-wt-dashboard`) y `feat/tool-titles`, pendientes de merge. Hasta entonces el Dashboard usa su diccionario `TOOL_TITLES` como respaldo (ver WBU-14).
 
 #### Scenario: tool con params
 - GIVEN un servidor falso que implementa `registerTool(name, config, cb)` y registra en un array
@@ -28,9 +33,19 @@ El callback MUST conservar la rama: con params → `(args) => handle(args)`; sin
 - THEN para `crm__contacts_by_phone` el `config.inputSchema` es `opDef.params` (objeto no vacío), `config.outputSchema` está definido y `config.annotations.readOnlyHint === true`
 
 #### Scenario: tool sin params omite inputSchema
-- GIVEN la op `conversations.sessions.active` (sin params)
+- GIVEN la op `crm.owners.list` (tool `crm__owners_list`, con `params: {}` real; también sirven `faq__faq_coverage`, `plates__plates_catalog`, `vehicles__vehicles_purposes`). NO usar `conversations.sessions.active`: SÍ tiene params (`hours`) (R-19)
 - WHEN se registra
 - THEN `Object.hasOwn(config, "inputSchema") === false` y el callback invocado con `({})` no rompe
+
+#### Scenario: `title` legible
+- GIVEN el fake con `registerTool`
+- WHEN se registra todo
+- THEN cada `config.title` es un string no vacío (`titleFor(toolName)`)
+
+#### Scenario: interruptor `MCP_OUTPUT_SCHEMAS=off`
+- GIVEN `process.env.MCP_OUTPUT_SCHEMAS = " OFF "` (se restaura el valor original al terminar el test)
+- WHEN se llama `registerTools(fake)` y se invoca un callback con éxito, con error y con respuesta asíncrona
+- THEN ninguna tool tiene `outputSchema` en su `config`, ningún resultado trae `structuredContent` y los nombres y `readOnlyHint` coinciden con el modo normal; con la variable ausente o con otro valor (p. ej. `on`) los contratos siguen activos
 
 #### Scenario: cantidad y escrituras
 - GIVEN `registerTools(fake)`
@@ -51,12 +66,12 @@ El handler MUST llamar `callN8n(domain.name, opDef.op, args)` y devolver:
 ```ts
 {
   content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],  // idéntico a hoy
-  structuredContent: result as Record<string, unknown>,                          // MISMO objeto que se serializó al texto
+  structuredContent: JSON.parse(text) as Record<string, unknown>,                // equivalente profundo al texto serializado, sin claves `undefined` (R-14)
   isError: !result.ok,
 }
 ```
 
-`structuredContent` y el JSON de `content[0].text` MUST ser equivalentes (`JSON.parse(text)` deep-equal a `structuredContent`). Las respuestas con `ok:false` MUST tener `isError:true` y el SDK no las valida contra `outputSchema`.
+`structuredContent` MUST obtenerse con `JSON.parse(text)` del mismo texto que va en `content[0].text` (no es el mismo objeto en memoria: así queda JSON-limpio, sin claves `undefined`, y es deep-equal al texto). Las respuestas con `ok:false` MUST tener `isError:true` y el SDK no las valida contra `outputSchema`. Con `MCP_OUTPUT_SCHEMAS=off` (ver MTR-01) el resultado MUST ser solo `{ content, isError }`, SIN `structuredContent`.
 (Previously: solo `content` e `isError`; sin `structuredContent`.)
 
 #### Scenario: éxito

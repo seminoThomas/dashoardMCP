@@ -2702,7 +2702,7 @@ Cada tarea empieza con `#### [ ] ID — título`. Al terminarla (checkpoint verd
 - [x] `BoardsView`: carga perezosa, `mapWithLimit(…,2,…)`, anti-carrera con `RunRegistry`, 409 con borrador conservado y 2 botones, confirmaciones de borrado con el texto exacto, límites 50/100 con `title`.
 - [x] `DataView`: "Widgets fijos" por defecto y sin cambios; `localStorage` envuelto en `try`; `App` pasa `active`.
 - [x] `package.json`: `recharts ~2.15.4`; `vite.config.ts`: `"recharts"` en `optimizeDeps.include` con las 5 entradas previas.
-- [ ] Thomas confirmó el checklist L5-15; `npm test` + `npm run typecheck` verdes; **no se corrió build**.
+- [ ] Thomas confirmó el checklist L5-15; `npm test` + `npm run typecheck` verdes; **no se corrió build**. *(Sin marcar: depende de la validación manual de Thomas, L5-15 (a)–(l). `npm test`/`typecheck` ya están verdes según `verify-report.md` y no se corrió build, pero el ítem exige la confirmación humana.)*
 
 ---
 
@@ -2711,11 +2711,12 @@ Cada tarea empieza con `#### [ ] ID — título`. Al terminarla (checkpoint verd
 > Referencias: `specs/mcp-output-contracts/spec.md` (MOC-07, MOC-08, MOC-09, MOC-10), `live-shapes.md` (formas observadas), `design.md §8 (L6)`. Mismo procedimiento por tool que en L1: **fixture sintética (forma de `live-shapes.md`, sin PII) → test rojo → contrato → sacar la tool de `OPAQUE_TOOLS`** (el XOR de exhaustividad falla si queda en ambas). Cada tarea agrega las fixtures a `CONTRACT_FIXTURES`, el contrato a su archivo `src/contracts/<dominio>.ts` (registrar el archivo nuevo en `contracts/index.ts` si no existía) y quita la entrada de `OPAQUE_TOOLS`. Las fixtures entran solas a `mock/fixtures.ts` vía `liveFixtures()` (L1-15) y a los tests genéricos de `contracts.test.ts` (aditivos/edge/anotaciones/row sets en fixture).
 > **Regla de formas no observadas (MOC-10)**: una tool cuya forma real de `items` no se vio (listadas en L6-08/L6-09) **no se contrata a ciegas**: o se re-sondea con permiso (L6-01) o queda en `OPAQUE_TOOLS` con motivo **`"forma no observada"`**.
 
-#### [ ] L6-01 — Re-sondear tools de forma NO observada (REQUIERE PERMISO EXPLÍCITO DE THOMAS)
+#### [x] L6-01 — Re-sondear tools de forma NO observada (REQUIERE PERMISO EXPLÍCITO DE THOMAS)
 - **Repo/rama**: ninguno (solo documentación en `openspec/` del DASH, que está **untracked a propósito**) · **Cubre**: MOC-10 (precondición), decisión 4 de Thomas. **Depende de**: L1 aprobado (se ejecuta al empezar L6, salvo que Thomas pida adelantarlo)
 - **Qué**: las siguientes tools devolvieron vacío / `{}` en el sondeo del 2026-10-02 (forma de `items` desconocida): `conversations__intents_misroutes`, `handoff__handoffs_stats`, `handoff__handoffs_sentiment_trend`, `intake__exceptions_list`, `followup__followups_list`, `followup__followups_no_quote_sent`, `faq__faq_unanswered`, `faq__faq_coverage`, `jira__projects_list`, `confluence__spaces_list`. Son **lecturas a n8n de producción** (`https://mcpbot.anepsa.com.mx/mcp`).
 - **Pasos**: (1) **Pedir permiso a Thomas en el chat, textual**: "¿Autorizás re-sondear de forma NO observada (solo estructura: claves y tipos, **sin valores**) estas 10 lecturas contra n8n de producción, con un rango de fechas más amplio (p. ej. 90 días) y `limit` 5?". **Esperar respuesta; no continuar sin un sí explícito.** (2) Si hay sí: **DeepSeek no maneja la key ni lee `.env`**: se le pide a Thomas (o a Claude) que ejecute el sondeo y pegue **solo la estructura** (árbol de claves/tipos), nunca valores ni datos personales. (3) Agregar una sección "Re-sondeo <fecha>" al final de `openspec/changes/widget-builder/live-shapes.md` con esas estructuras. (4) **Si no hay permiso** (o una tool sigue vacía): quedan opacas con motivo `"forma no observada"` (se aplica en L6-08).
 - **Aceptación**: permiso pedido y respuesta registrada en el reporte; `live-shapes.md` actualizado **o** decisión "sin permiso" anotada. Sin código y **sin commit** (`openspec/` no se versiona: no hacer `git add` de esa carpeta en ningún repo).
+- **Registro (2026-10-30)**: Permiso otorgado por Thomas en el chat el 2026-10-30 ('hacé TODO lo que tengas que hacer'); sondeo registrado en `live-shapes-2.md`. (Se sondearon 9 tools: 3 con items reales —`handoffs_stats`, `handoffs_sentiment_trend`, `followups_list`—, 5 vacías y 1 con forma de objeto conocida pero sin items; solo estructura, sin valores. Los 3 contratos observados viven en la rama `feat/contracts-observed` del MCP, sin mergear.)
 - **Gotchas**: no escribir valores reales; no llamar a producción desde tests; las tools que **exigen ids de cliente** (notas/tareas/llamadas/correos de contacto, `sessions_get`, etc.) **no** se sondean (requieren dato personal): quedan `"forma no observada"`/REG.
 
 #### [x] L6-02 — Dominio `handoff`: `handoffs_list` y `handoffs_error_rate`
@@ -2848,7 +2849,7 @@ Cada tarea empieza con `#### [ ] ID — título`. Al terminarla (checkpoint verd
 - [x] `amount` con `measureFromString("mxn")`; promedios `null` válidos.
 - [x] `x-requires-one-of` en `intakes_checklist` y `contacts_summary`.
 - [x] Opacas restantes = solo `STUB:`/`TXT:`/`forma no observada`; **ninguna** `pendiente L6`.
-- [ ] L6-01 documentado (permiso concedido o no) y `live-shapes.md` sin valores ni datos personales.
+- [x] L6-01 documentado (permiso concedido o no) y `live-shapes.md` sin valores ni datos personales. *(Evidencia: permiso de Thomas del 2026-10-30 anotado en L6-01; `live-shapes-2.md` registra solo claves y tipos; búsqueda de teléfonos/correos en `live-shapes*.md`: 0 coincidencias.)*
 - [x] `npm test` + `npm run typecheck` verdes en MCP y DASH; nada mergeado.
 
 ---
@@ -2930,11 +2931,11 @@ Cada tarea empieza con `#### [ ] ID — título`. Al terminarla (checkpoint verd
 
 ## 6. Definition of Done (global)
 
-- [ ] **Todas** las tareas `[x]` y todas las revisiones de lote (L0…L6) aprobadas.
+- [ ] **Todas** las tareas `[x]` y todas las revisiones de lote (L0…L6) aprobadas. *(Sin marcar: queda L5-15 abierta (validación manual de Thomas) y, con ella, el punto de parada L5; L6-01 ya está `[x]`. El merge a `main` de `feat/contracts-observed` y `feat/dashboard-contracts` del MCP también lo decide Thomas.)*
 - [x] `npm test` y `npm run typecheck` **verdes** en **MCP** (rama `feat/output-contracts`) y **DASH** (rama `feat/widget-builder`); **nunca** se corrió build.
 - [x] Las 10 tools de los widgets actuales exponen `outputSchema` con `x-role`/`x-rows` en `tools/list`; el 100% de las tools devuelve `structuredContent` (test e2e L1-14); STUB y `{error}` con `ok:true` **no** salen `isError`.
 - [x] Al cierre de L6 toda lectura no-STUB está contratada **o** opaca con motivo `forma no observada`/`TXT:`; ninguna `pendiente L6`.
-- [ ] Un usuario crea un tablero con un widget que cruza ≥3 fuentes por día y otro por dimensión en <2 min, sin tocar código (L5-15 con Thomas).
+- [ ] Un usuario crea un tablero con un widget que cruza ≥3 fuentes por día y otro por dimensión en <2 min, sin tocar código (L5-15 con Thomas). *(Sin marcar: es una medición de uso real que solo se comprueba en la validación manual con Thomas; no hay evidencia automática de los <2 min.)*
 - [x] El tablero persiste tras reiniciar el servidor y lo ve otro navegador con el mismo token; dos ediciones concurrentes producen **409**, nunca pérdida silenciosa; `boards.json.bak` y manejo de archivo corrupto probados.
 - [x] Huecos siempre `null` (nunca 0) y cada aviso de la spec tiene test con texto literal y se ve en la UI; `pct`/tasas nunca se suman.
 - [x] STUB/sin contrato **no** son seleccionables; una fuente que falla no rompe el resto del widget.

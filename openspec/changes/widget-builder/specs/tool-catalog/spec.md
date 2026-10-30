@@ -2,14 +2,14 @@
 
 Nota de base: NO existe `openspec/specs/tool-catalog/spec.md`. El comportamiento "actual" sale de `server/src/tools.ts`, `server/src/toolService.ts` y `server/src/tools.test.ts`. Los bloques MODIFIED son completos; el archive crea la spec principal.
 
-Repo: `C:\Users\Thomas\Desktop\Lambda\Anepsa\Dashboard-MCP`. Lotes: L2 (TCT-01..04) y L4 (TCT-05..06).
+Repo: `C:\Users\Thomas\Desktop\Lambda\Anepsa\Dashboard-MCP`. Lotes: L2 (TCT-01..04), L3 (TCT-06, lib pura del front; R-48) y L4 (TCT-05).
 
 ## MODIFIED Requirements
 
 ### Requirement: TCT-01 `ToolInfo` expone `outputSchema`
 
-`server/src/tools.ts` MUST agregar `outputSchema?: Record<string, unknown>` a `ToolInfo` y a `McpTool`. `toToolInfo(tool)` MUST copiar `outputSchema` a `ToolInfo` **solo si** es un objeto plano (`typeof === "object"`, no `null`, no array); en cualquier otro caso la clave MUST estar AUSENTE (no `undefined` explícito) para que `assert.deepEqual` de los tests existentes siga pasando. El resto de los campos (`name`, `domain`, `description`, `inputSchema` con default `{type:"object",properties:{}}`, `readOnly`, `async`) no cambia.
-(Previously: `toToolInfo` descartaba `outputSchema`; `ToolInfo` no tenía el campo.)
+`server/src/tools.ts` MUST agregar `outputSchema?: Record<string, unknown>` a `ToolInfo` (el tipo exportado) y `outputSchema?: unknown` a `McpTool` (tipo interno, no exportado: el escenario pasa `"texto"`, `[1]` y `null`, que no tipan contra `Record`; R-28). `ToolInfo` MUST sumar además `title?: string` (nombre amigable declarado por el MCP: `tool.title ?? tool.annotations?.title`, con `trim()`; la clave se OMITE si no hay título o queda vacío). `toToolInfo(tool)` MUST copiar `outputSchema` a `ToolInfo` **solo si** es un objeto plano (`typeof === "object"`, no `null`, no array); en cualquier otro caso la clave MUST estar AUSENTE (no `undefined` explícito) para que `assert.deepEqual` de los tests existentes siga pasando. El resto de los campos (`name`, `domain`, `description`, `inputSchema` con default `{type:"object",properties:{}}`, `readOnly`, `async`) no cambia.
+(Previously: `toToolInfo` descartaba `outputSchema`; `ToolInfo` no tenía el campo ni `title`.)
 
 #### Scenario: MCP nuevo con outputSchema
 - GIVEN `toToolInfo({ name:"obs__metrics_funnel", description:"d", inputSchema:{type:"object",properties:{}}, annotations:{readOnlyHint:true}, outputSchema:{type:"object",properties:{data:{"x-rows":{"id":"funnel","label":"Embudo"}}}} })`
@@ -25,6 +25,11 @@ Repo: `C:\Users\Thomas\Desktop\Lambda\Anepsa\Dashboard-MCP`. Lotes: L2 (TCT-01..
 - GIVEN `outputSchema: "texto"` y otro caso `outputSchema: [1]` y otro `null`
 - WHEN se evalúa cada uno
 - THEN la clave `outputSchema` está ausente en los tres
+
+#### Scenario: `title` del MCP
+- GIVEN `toToolInfo({ name:"crm__owners_list", title:"  Responsables  ", description:"d" })`, otro con solo `annotations:{title:"X"}` y otro sin título
+- WHEN se evalúa cada uno
+- THEN `info.title` es `"Responsables"`, `"X"` y la clave `title` está ausente (`Object.hasOwn(info,"title") === false`) respectivamente
 
 #### Scenario: tipos llegan al front
 - GIVEN `web/src/lib/types.ts` que reexporta `ToolInfo` desde `../../../server/src/tools` (solo tipos)
@@ -106,12 +111,13 @@ Repo: `C:\Users\Thomas\Desktop\Lambda\Anepsa\Dashboard-MCP`. Lotes: L2 (TCT-01..
 
 ### Requirement: TCT-05 Caché y dedupe de lecturas idénticas en `ToolService`
 
-`ToolService` (`server/src/toolService.ts`) MUST cachear y deduplicar **solo** llamadas que (a) pasan por la rama `status:"ok"` de `call()` (tool conocida, `readOnly`, catálogo no `stale`) y (b) resultan en `result.ok === true`. Parámetros nuevos en `Deps`: `readCacheTtlMs?: number` (default `30_000`; `0` desactiva la caché pero NO el dedupe de vuelo), `readCacheMax?: number` (default `200`). Clave: `` `${name}:${stableStringify(args)}` `` donde `stableStringify` ordena claves de objetos recursivamente. Reglas:
+`ToolService` (`server/src/toolService.ts`) MUST cachear y deduplicar **solo** llamadas que (a) pasan por la rama `status:"ok"` de `call()` (tool conocida, `readOnly`, catálogo no `stale`) y (b) resultan en `result.ok === true`. Parámetros nuevos en `Deps`: `readCacheTtlMs?: number` (default `30_000`; `0` desactiva la caché pero NO el dedupe de vuelo), `readCacheMax?: number` (default `200`). Clave: `` `${name}:${hashArgs(args)}` `` donde `hashArgs` (de `server/src/approvals.ts`) canonicaliza los args ordenando las claves de objetos recursivamente, así que el orden de claves no cambia la clave (R-21). Reglas:
 - Llamadas concurrentes con la misma clave comparten UNA promesa a `gateway.callTool`.
 - Resultados con `ok:false` NO se cachean (y la entrada de vuelo se limpia).
-- TTL medido con `this.now()` (reloj inyectable `deps.now`).
+- TTL medido con `this.now()` (reloj inyectable `deps.now`) desde que la llamada **resuelve** (no desde que arranca).
 - Al superar `readCacheMax`, se evicta la entrada más antigua.
-- Escrituras (`!readOnly`), catálogo `stale` y `claimAndRun` NUNCA usan la caché.
+- Escrituras (`!readOnly`), catálogo `stale` y `claimAndRun` NUNCA LEEN la caché.
+- **Invalidación tras escritura aprobada:** `claimAndRun` MUST vaciar TODA la caché de lecturas y los dedupes en vuelo cuando una escritura aprobada se ejecuta (en un `finally`: con `ok:true`, con `ok:false` o aunque la llamada lance), para que las lecturas posteriores arranquen de cero y no compartan promesas anteriores a la escritura. Los rechazos (`not_found`, `expired`, `hash_mismatch`, `wrong_scope`, `unknown_tool`) retornan antes de ejecutar y NO invalidan nada.
 
 #### Scenario: segunda llamada idéntica dentro del TTL
 - GIVEN un gateway falso que cuenta llamadas y un `ToolService` con `now` controlado
@@ -142,6 +148,16 @@ Repo: `C:\Users\Thomas\Desktop\Lambda\Anepsa\Dashboard-MCP`. Lotes: L2 (TCT-01..
 - GIVEN dos llamadas con `from` distinto
 - WHEN se ejecutan
 - THEN son 2 invocaciones al gateway
+
+#### Scenario: una escritura aprobada invalida la caché
+- GIVEN una lectura ya cacheada y una escritura pendiente de aprobación
+- WHEN `claimAndRun` ejecuta la escritura (incluso si resulta `ok:false` o lanza) y luego se repite la lectura
+- THEN la lectura llega de nuevo al gateway (no se sirve la entrada cacheada ni la promesa en vuelo previa)
+
+#### Scenario: un rechazo no invalida
+- GIVEN una lectura cacheada y un `claimAndRun` con `hash_mismatch`
+- WHEN se repite la lectura
+- THEN se sirve desde la caché (el gateway no se invoca otra vez)
 
 ---
 

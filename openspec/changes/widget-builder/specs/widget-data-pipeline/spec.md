@@ -17,12 +17,14 @@ Repo: `C:\Users\Thomas\Desktop\Lambda\Anepsa\Dashboard-MCP`. Lote: L3 (depende d
 | `aggregate.ts` | `aggregateValues`, `aggregateRows`, `resolveAgg` |
 | `join.ts` | `outerJoin`, `NO_DATA_KEY`, `JoinedTable`, `Warning`, `WarningCode` |
 | `partial.ts` | `detectPartial`, `detectPartialByName`, `classifyResult` |
-| `chartModel.ts` | `buildChartModel`, `seriesKey`, `ChartModel` |
+| `chartModel.ts` | `buildChartModel`, `seriesKey`, `uniqueSeriesKey`, `ChartModel` |
 | `validateWidget.ts` | `validateWidget`, `ValidationIssue` |
 | `runWidget.ts` | `runWidget` (orquestador puro con `callTool` inyectado) — agregado respecto de la propuesta, ver Riesgos |
-| `concurrency.ts` | `mapWithLimit` |
+| `concurrency.ts` | `mapWithLimit`, `createLimiter` |
 | `format.ts` (modificar) | `formatByUnit` |
 | `widgets.ts` (modificar) | `roundedRange` (ver spec `tool-catalog` TCT-06) |
+| `dateRange.ts` (nuevo, agregado después) | `resolveRange`, `absoluteToRange`, `validateRange`, `todayCdmx`, … (ver WBU-13) |
+| `sourceArgs.ts` (nuevo, agregado después) | `pruneEmptyArgs`, `setSourceArg` (args tipados de las fuentes; ver WDP-09 y WBU-07) |
 | `widgetViews.ts` (modificar) | agregar `SLA_BREACHED: "Vencido"` a `ENUMS` |
 
 Tipos comunes (en `rowSets.ts`):
@@ -220,7 +222,7 @@ export function isFinerThan(requested: Grain, source: Grain | undefined): boolea
 export function formatBucket(bucket: string, grain: Grain): string;
 ```
 
-`bucketTime` MUST parsear con regex `^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}))?` sobre un `string` (ignorando el offset: **reloj local del string, sin `Date` zonal**). Salidas: `hour` → `"YYYY-MM-DDTHH"` (si el string no trae hora → `null`); `day` → `"YYYY-MM-DD"`; `week` → el LUNES de esa semana como `"YYYY-MM-DD"` (cálculo de calendario con `Date.UTC` solo para aritmética de días, sin zona). No-string, vacío, mes/día inválido (`2026-13-40`) → `null`. `formatBucket`: `hour` → `"02/10 14:00"`, `day` → `"02/10"`, `week` → `"Sem 28/09"` para el lunes `2026-09-28` (formato `dd/MM`).
+`bucketTime` MUST parsear con regex `^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}))?` sobre un `string` (ignorando el offset, **incluido el sufijo `Z`**, `+00:00` y cualquier otro: **reloj local del string, sin `Date` zonal ni `Intl`**; R-35). Un valor `"2026-10-01T03:15:00Z"` cae en el bucket `2026-10-01` (se lee `03` como hora local, NO se convierte a CDMX). Esto es una decisión vigente de la spec; el diseño original proponía convertir la `Z` con `Intl` (CODE-REVIEW MED-03, **no confirmado**: depende de si algún campo de tiempo sin `x-tz` sale del MCP con `Z`; pendiente de contrastar contra producción). El aviso `utc_bucket_shift` cubre solo el caso inverso (fuente `x-tz:"utc"` con fechas en offset local). Salidas: `hour` → `"YYYY-MM-DDTHH"` (si el string no trae hora → `null`); `day` → `"YYYY-MM-DD"`; `week` → el LUNES de esa semana como `"YYYY-MM-DD"` (cálculo de calendario con `Date.UTC` solo para aritmética de días, sin zona). No-string, vacío, mes/día inválido (`2026-13-40`) → `null`. `formatBucket`: `hour` → `"02/10 14:00"`, `day` → `"02/10"`, `week` → `"Sem 28/09"` para el lunes `2026-09-28` (formato `dd/MM`).
 
 #### Scenario: ISO con offset CDMX
 - GIVEN `"2026-10-01T23:30:00-06:00"`
@@ -231,6 +233,11 @@ export function formatBucket(bucket: string, grain: Grain): string;
 - GIVEN `"2026-10-04"` (domingo) y `"2026-10-05"` (lunes)
 - WHEN `bucketTime(v,"week")`
 - THEN `"2026-09-28"` y `"2026-10-05"`
+
+#### Scenario: el offset `Z` también se ignora
+- GIVEN `"2026-10-01T03:15:00Z"`
+- WHEN `bucketTime(v,"day")` y `bucketTime(v,"hour")`
+- THEN `"2026-10-01"` y `"2026-10-01T03"` (no se convierte a CDMX)
 
 #### Scenario: fecha sola con grano hora
 - GIVEN `"2026-10-01"` y grano `hour`
@@ -267,7 +274,7 @@ export function aggregateRows(
 ): { keys: string[]; values: Map<string, Record<string, number | null>>; dropped: number; multi: Record<string, boolean> };
 ```
 
-`aggregateValues`: `sum/avg/min/max` consideran solo números finitos (strings/null/undefined/NaN ignorados); si no queda ninguno → `null` (**nunca 0**); `avg` = suma/cantidad; `count` = cantidad de valores no nulos (`0` si la fila existe pero todos son nulos); `count_distinct` = cardinalidad de `String(v)` de no nulos. `path:"*"` en `aggregateRows` con `agg:"count"` cuenta FILAS del grupo. `resolveAgg`: si `col.additive === false` y `requested === "sum"` → `{agg:"avg", warning:"non_additive_agg"}`. `aggregateRows`: filas con `keyOf(row) === null` se descartan y suman a `dropped`; `keys` en orden de primera aparición; `multi[path] = true` si algún grupo agregó más de 1 fila para esa medida.
+`aggregateValues`: `sum/avg/min/max` consideran solo números finitos (strings/null/undefined/NaN ignorados); si no queda ninguno → `null` (**nunca 0**); `avg` = suma/cantidad; **`count` = cantidad de NÚMEROS FINITOS** (`0` si no hay ninguno; así `[10,null,20,"x",undefined]` da `2`: los strings no cuentan; R-49/Q-08, que resuelve la contradicción que tenía el texto anterior "valores no nulos"); `count_distinct` = cardinalidad de `String(v)` de los valores presentes (ni `null`, ni `undefined`, ni `""`). `aggregateRows` aplica `aggregateValues` salvo en `count`: `count` de una columna cuenta los valores **presentes** (no nulos y no vacíos, sean números o texto), para que `count` sobre una columna de texto sirva; `path:"*"` con `agg:"count"` cuenta FILAS del grupo (con otro `agg` da `null`). `resolveAgg`: si `col.additive === false` y `requested === "sum"` → `{agg:"avg", warning:"non_additive_agg"}`. `aggregateRows`: filas con `keyOf(row) === null` se descartan y suman a `dropped`; `keys` en orden de primera aparición; `multi[path] = true` si algún grupo agregó más de 1 fila para esa medida.
 
 #### Scenario: nulos ignorados
 - GIVEN `[10, null, 20, "x", undefined]`
@@ -294,6 +301,11 @@ export function aggregateRows(
 - WHEN `aggregateRows`
 - THEN `keys:["x"]`, `values.get("x") = {n:3}`, `dropped:1`, `multi.n:true`
 
+#### Scenario: `count` de una columna de texto en `aggregateRows`
+- GIVEN 3 filas con llave `"a"` y la columna `modo` con valores `["x", null, "y"]`, medida `{path:"modo",agg:"count"}`
+- WHEN `aggregateRows`
+- THEN `values.get("a").modo === 2` (cuenta los presentes; `aggregateValues(["x",null,"y"],"count")` daría `0` porque no son números)
+
 #### Scenario: contar filas con `*`
 - GIVEN 3 filas con llave `"a"` y medida `{path:"*",agg:"count"}`
 - WHEN se agrega
@@ -311,7 +323,7 @@ export type WarningCode =
   | "source_failed" | "source_stub" | "source_empty" | "truncated_keys" | "others_grouped"
   | "pie_first_series_only" | "bucket_span_too_large" | "pii_dimension";
 export type Warning = { code: WarningCode; severity: "info" | "warn"; message: string; source?: string; detail?: Record<string, unknown> };
-export type SeriesMeta = { key: string; alias: string; path: string; label: string; unit?: Unit; additive: boolean };
+export type SeriesMeta = { key: string; alias: string; path: string; label: string; unit?: Unit; additive: boolean; approx?: boolean };
 export type JoinInput = {
   alias: string;
   hasKey: boolean;                                // false si la fuente no tiene la dimensión pedida
@@ -331,13 +343,13 @@ export function outerJoin(inputs: JoinInput[], opts: { keyKind: "time" | "dimens
 
 Reglas:
 1. **Unión de llaves** de todas las fuentes con `hasKey`. Cada fila trae TODAS las series; donde una fuente no tiene la llave → `null` (**nunca 0**).
-2. **Orden**: `time` → ascendente lexicográfico de la llave (cronológico para un mismo grano). `dimension` → por total descendente de la PRIMERA serie con datos (suma de sus valores no nulos; filas con ese total `null` al final), desempate por llave con `localeCompare("es")`.
+2. **Orden** (R-32): `time` → ascendente lexicográfico de la llave (cronológico para un mismo grano). `dimension` → por el valor (el total del grupo, ya agregado) descendente de la PRIMERA serie con datos (filas con valor `null` en esa serie al final), desempate por llave con `localeCompare("es")` (también entre filas con `null`, o con valores iguales: el orden nunca depende del orden de entrada). Las claves de las series (`SeriesMeta.key`) MUST ser únicas en todo el widget: quien arma los `JoinInput` (WDP-09) las genera con `uniqueSeriesKey` (WDP-08).
 3. **`fillGaps`** (default `true`, solo `keyKind:"time"`, grano `hour`/`day`/`week`): se insertan filas con todo `null` para los buckets intermedios entre la primera y la última llave; si el rango supera `maxGapBuckets` (default 400) NO se rellena y se emite `bucket_span_too_large` (info): `"El rango tiene demasiados intervalos: se omitió el relleno de huecos"`.
 4. Llaves de dimensión `null/undefined/""` se normalizan con `NO_DATA_KEY` en la etapa que arma el `JoinInput` (ver WDP-09); `outerJoin` solo las recibe normalizadas.
 5. **Avisos**, con estos textos exactos (Spanish):
    - `source_no_dimension` (warn, por fuente con `hasKey:false`): `La fuente ${alias} no tiene la dimensión "${keyLabel}": no aporta datos al cruce.`
    - `partial_sample` (warn, por fuente con `partial:true`): `La fuente ${alias} devolvió una muestra parcial: los números pueden estar incompletos.`
-   - `no_overlap` (warn): si hay ≥2 fuentes con `hasKey` y llaves, y la intersección de TODAS es vacía: `Las fuentes no tienen ${keyKind==="time" ? "ningún intervalo" : "ninguna categoría"} en común.`
+   - `no_overlap` (warn): si hay ≥2 fuentes con `hasKey` y llaves, y la **intersección de TODAS ellas** (no de a pares) es vacía: `Las fuentes no tienen ${keyKind==="time" ? "ningún intervalo" : "ninguna categoría"} en común.`
    - `tz_mismatch` (warn): `keyKind:"time"` y los `tz` de las fuentes con `hasKey` (default `"cdmx"` si `undefined`) difieren: `Las fuentes usan husos distintos (UTC y CDMX): los días pueden estar desfasados hasta 6 h.`
    - `mixed_units` (info): las series (con `unit`) tienen 2 unidades distintas: `Las series usan unidades distintas (${u1} y ${u2}): se dibujan en ejes separados.`; con ≥3 unidades distintas severidad `warn` y texto `Hay más de dos unidades distintas (${lista}): solo se dibujan dos ejes.`
    - `approx_agg` (info, una por serie `additive:false` que agregó >1 fila por bucket — la marca llega en `JoinInput.series[].approx?: boolean`, campo opcional): `La serie "${label}" es un promedio simple de tasas/percentiles: es aproximada.`
@@ -387,6 +399,11 @@ Reglas:
 - GIVEN series con `unit:"pct"` y `unit:"count"`
 - WHEN `outerJoin`
 - THEN aviso `mixed_units` (info) `"Las series usan unidades distintas (pct y count): se dibujan en ejes separados."`
+
+#### Scenario: `no_overlap` exige intersección vacía de todas
+- GIVEN A con `["x","y"]`, B con `["y","z"]` y C con `["z"]` (ningún valor común a las tres, aunque A∩B y B∩C no sean vacías)
+- WHEN `outerJoin` con `keyKind:"dimension"`
+- THEN hay aviso `no_overlap`; y con C = `["y"]` NO lo hay
 
 #### Scenario: una sola fuente / ninguna
 - GIVEN `inputs=[]`
@@ -443,6 +460,7 @@ export function classifyResult(result: ToolResult): { state: ResultState; messag
 
 ```ts
 export function seriesKey(alias: string, path: string): string;   // `${alias}__${path.replace(/[^A-Za-z0-9_]/g, "_")}`  (sin puntos: Recharts los interpreta como ruta)
+export function uniqueSeriesKey(alias: string, path: string, used: Set<string>): string;  // seriesKey + sufijo `__2`, `__3`… si ya está en `used`; registra la clave en `used`
 export type SeriesView = { key: string; label: string; unit?: Unit; axis: "left" | "right"; alias: string };
 export type ChartModel =
   | { kind: "cartesian"; type: "bar" | "line"; xLabel: string; data: Array<Record<string, string | number | null>>; series: SeriesView[]; axes: { left: { unit?: Unit }; right?: { unit?: Unit } }; warnings: Warning[] }
@@ -455,7 +473,8 @@ export function buildChartModel(joined: JoinedTable, chart: ChartType, opts?: { 
 Reglas:
 - `rows.length === 0` → `{kind:"empty",reason:"no_rows"}`; `series.length === 0` → `reason:"no_series"`.
 - **cartesian** (`bar`/`line`): cada dato = `{ x: <etiqueta>, [series.key]: valor|null }`; `x` = `formatBucket(key, grain)` para tiempo, o la llave para dimensión. Los `null` se conservan (el render usa `connectNulls={false}`). Eje: la primera unidad distinta (en orden de series) va a `left`, la segunda a `right`, y toda unidad adicional a `right` (con el aviso `mixed_units` de join). Series sin unidad usan el eje de la primera serie. `label` = `measure.label ?? humanizeKey(path)`, prefijado con `${alias} · ` si hay más de una fuente. Dimensión con más de `maxCategories` (default 30) filas → se recorta a las primeras 30 y aviso `truncated_keys` (warn): `Se muestran las primeras 30 de ${n} categorías.`
-- **pie**: usa SOLO la primera serie (si hay >1 → aviso `pie_first_series_only` info: `La torta solo usa la primera serie.`); descarta `null`, `0` y negativos; ordena por valor desc; si quedan más de `maxPieSlices` (default 8), las primeras 7 se dejan y el resto se suma en `{name:"Otros", value}` + aviso `others_grouped` (info): `Se agruparon ${k} categorías menores en "Otros".`; si no quedan porciones → `empty/no_rows`.
+- **Claves de serie únicas (CODE-REVIEW BAJO-02):** `seriesKey` reemplaza todo carácter fuera de `[A-Za-z0-9_]` por `_`, de modo que `a.b` y `a_b` (o una medida repetida) colisionarían. `runWidget` MUST generar las claves con `uniqueSeriesKey(alias, path, used)` usando UN `Set` compartido por todo el widget: ante colisión agrega el sufijo `__2`, `__3`… al final; la primera ocurrencia conserva `seriesKey` sin sufijo.
+- **pie**: usa SOLO la primera serie (si hay >1 → aviso `pie_first_series_only` info: `La torta solo usa la primera serie.`); descarta `null`, `0` y negativos; ordena por valor desc; si quedan más de `maxPieSlices` (default 8): (a) si la serie es **aditiva** (`SeriesMeta.additive`: agregada con `sum`/`count`), las primeras 7 se dejan y el resto se suma en `{name:"Otros", value}` + aviso `others_grouped` (info): `Se agruparon ${k} categorías menores en "Otros".`; (b) si la serie **NO es aditiva** (tasas, promedios, percentiles) NO se suma: se muestran las primeras `maxPieSlices` y se emite `truncated_keys` (warn): `Se muestran las primeras ${maxPieSlices} de ${n} categorías.` (R-37, Q-03); si no quedan porciones → `empty/no_rows`.
 - **table**: columnas = llave + cada serie; filas = todas las filas del join (nulls intactos), hasta `maxTableRows` (default 500; si se recorta, `truncated:true`).
 - Los `warnings` del `JoinedTable` se propagan primero; los del modelo se agregan después.
 
@@ -477,9 +496,19 @@ Reglas:
 - THEN `"a__respuesta_por_mensaje_p50_s"`
 
 #### Scenario: torta con "Otros"
-- GIVEN 12 categorías con valores positivos
+- GIVEN 12 categorías con valores positivos de una serie aditiva (`additive:true`)
 - WHEN `buildChartModel(joined,"pie")`
 - THEN 8 porciones, la última `name:"Otros"` con la suma de las 5 menores, y aviso `others_grouped` con `"Se agruparon 5 categorías menores en \"Otros\"."`
+
+#### Scenario: torta con medida no aditiva no suma "Otros"
+- GIVEN 12 categorías con valores positivos de una serie `additive:false` (p. ej. `tasa_pct`)
+- WHEN `buildChartModel(joined,"pie")`
+- THEN 8 porciones (las 8 mayores), ninguna `"Otros"`, y aviso `truncated_keys` con `"Se muestran las primeras 8 de 12 categorías."`
+
+#### Scenario: claves de serie colisionantes
+- GIVEN `uniqueSeriesKey("a","x.y",used)` y luego `uniqueSeriesKey("a","x_y",used)` con el mismo `used`
+- WHEN se evalúan
+- THEN `"a__x_y"` y `"a__x_y__2"`
 
 #### Scenario: torta ignora null/0
 - GIVEN valores `[5, null, 0, 3]`
@@ -513,14 +542,16 @@ export type RunDeps = {
 };
 export type SourceRunState = { alias: string; state: ResultState | "obsolete"; partial: boolean; rows: number; message?: string };
 export type WidgetRun = { model: ChartModel; sources: SourceRunState[]; warnings: Warning[]; fetchedAt: number };
-export async function runWidget(widget: WidgetConfig, deps: RunDeps): Promise<WidgetRun>;
+export async function runWidget(widget: WidgetInput, deps: RunDeps): Promise<WidgetRun>;   // WidgetInput: el id es opcional (el editor ejecuta borradores)
 ```
 
+`fetchedAt = (deps.now ?? new Date()).getTime()` (R-50). `WidgetRun.warnings` contiene los avisos de ejecución MÁS los del modelo (`[...ejecución, ...model.warnings]`); la UI MUST mostrarlos todos (WBU-09, `extraRunWarnings`).
+
 Algoritmo:
-1. Rango = `roundedRange(widget.range.days, deps.now)`. Args por fuente = `{ ...buildWidgetArgs(info.inputSchema, rango), ...source.args }` (source.args jamás trae `from`/`to`).
+1. Rango = `resolveRange(widget.range, deps.now)` (`web/src/lib/dateRange.ts`, WBU-13): `relative` → `roundedRange(days, now)`; `absolute` → `absoluteToRange` (00:00 CDMX del día `from` hasta 00:00 CDMX del día siguiente a `to`, exclusivo). Args por fuente = `{ ...buildWidgetArgs(info.inputSchema, rango), ...pruneEmptyArgs(source.args) }` (source.args jamás trae `from`/`to`); `pruneEmptyArgs` (`web/src/lib/sourceArgs.ts`) descarta las claves con `""`, `null` o `undefined` (tableros guardados con strings crudos) para no mandarlas a la tool.
 2. Todas las fuentes en paralelo (`Promise.all`; un `callTool` que rechaza → `ToolResult {ok:false,error:<mensaje>}`).
 3. Por fuente: si la tool no está en el catálogo o `contractState` no es buildable o el `rowSet` no existe en `extractRowSets` → estado `"obsolete"` (aviso `source_failed`: `La fuente ${alias} quedó obsoleta: la tool o el contrato cambiaron.`), se excluye. Si no: `classifyResult`; `failed`/`data_error` → aviso `source_failed` (`La fuente ${alias} falló: ${message}`, warn); `stub` → `source_stub` (warn, `La fuente ${alias} todavía no está implementada.`); `not_found`/`empty` → `source_empty` (info, `La fuente ${alias} no devolvió filas.`). En estos casos la fuente se excluye del join SIN romper el widget.
-4. Fuente usable: `flattenRows` → (si `unpivot`: `unpivotRows`, llave `metrica`, medida `valor`) → resolver columna llave: tiempo → `source.keyPath ?? (rowSet.keyColumn si role time) ?? primera columna role "time"`; dimensión → `source.keyPath ?? columna con name === widget.key.by`. Si no existe → `hasKey:false`. Si `widget.key.kind==="time"` y `isFinerThan(grain, column.grain)` → `hasKey:false` + aviso `finer_than_source` (warn): `La fuente ${alias} ya viene agrupada por ${día|semana}: no se puede abrir por ${hora|día}.`. Llave tiempo = `bucketTime(valor, grain)` (null → fila descartada, cuenta en `dropped`); llave dimensión = `String(valor)` o `NO_DATA_KEY` si null/undefined/"". `resolveAgg` por medida (avisos `non_additive_agg`: `La medida "${label}" es una tasa: se usó promedio en lugar de suma.`). `aggregateRows` → `JoinInput` (`approx` si `multi[path]` y `additive:false`; `partial = detectPartial(data, flags) || (flags vacío && detectPartialByName(data))`). Si `dropped>0` → aviso `dropped_no_key` (info): `Se descartaron ${n} filas de ${alias} sin ${keyLabel}.`. Si una fuente de huso `utc` con strings de offset distinto de `Z`/`+00:00` y grano `day`/`week` → `utc_bucket_shift` (warn): `La fuente ${alias} agrupa en UTC pero sus fechas llegan en hora de CDMX: el día puede estar corrido.`
+4. Fuente usable: `flattenRows` → (si `unpivot`: `unpivotRows`, llave `metrica`, medida `valor`) → resolver columna llave: tiempo → `source.keyPath ?? (rowSet.keyColumn si role time) ?? primera columna role "time"`; dimensión → `source.keyPath ?? columna con name === widget.key.by`. Si no existe → `hasKey:false`. **Grano más grueso (R-36, decisión de Thomas):** si `widget.key.kind==="time"` y la columna llave de una fuente (no `unpivot`) viene en un grano más grueso que el pedido (`isFinerThan(grain, column.grain)`), la fuente **NO se excluye** (`hasKey` sigue en `true`): se emite el aviso `finer_than_source` (warn) por CADA fuente más gruesa que lo pedido, con el texto `La fuente ${alias} ya viene agrupada por ${día|semana}: no se puede abrir por ${hora|día}.`, y se **re-bucketizan TODAS las fuentes** al grano más grueso entre el pedido y el de las columnas llave (`usedGrain`). `JoinedTable.grain` = `usedGrain` y la etiqueta de la llave (`keyLabel`) refleja ese grano (`hora`/`día`/`semana`; en `dimension` = `key.by`). Ninguna fuente queda fuera por esta causa. Llave tiempo = `bucketTime(valor, usedGrain)` (null → fila descartada, cuenta en `dropped`); llave dimensión = `String(valor)` o `NO_DATA_KEY` si null/undefined/"". `resolveAgg` por medida (avisos `non_additive_agg`: `La medida "${label}" es una tasa: se usó promedio en lugar de suma.`). `aggregateRows` → `JoinInput` (`approx` si `multi[path]` y `additive:false`; `partial = detectPartial(data, flags) || (flags vacío && detectPartialByName(data))`). Si `dropped>0` → aviso `dropped_no_key` (info): `Se descartaron ${n} filas de ${alias} sin ${keyLabel}.`. Si una fuente de huso `utc` con strings de offset distinto de `Z`/`+00:00` y grano `day`/`week` → `utc_bucket_shift` (warn): `La fuente ${alias} agrupa en UTC pero sus fechas llegan en hora de CDMX: el día puede estar corrido.`
 5. `outerJoin` → `buildChartModel(joined, widget.chart)`. `warnings` = unión de los avisos de ejecución + join + modelo.
 6. Si TODAS las fuentes se excluyen → `model.kind === "empty"` con los avisos; nunca lanza.
 
@@ -560,9 +591,24 @@ Algoritmo:
 - THEN `callTool` recibe `{from:"2026-09-25T16:00:00.000Z",to:"2026-10-02T16:00:00.000Z",workflow_id:"abc"}`
 
 #### Scenario: grano más fino que la fuente
-- GIVEN `key:{kind:"time",grain:"hour"}` y una fuente con `keyColumn.grain:"day"`
+- GIVEN `key:{kind:"time",grain:"hour"}` y una fuente `a` con `keyColumn.grain:"day"`
 - WHEN `runWidget`
-- THEN aviso `finer_than_source` con `"La fuente a ya viene agrupada por día: no se puede abrir por hora."`
+- THEN aviso `finer_than_source` con `"La fuente a ya viene agrupada por día: no se puede abrir por hora."`, la fuente `a` SÍ aporta series (no queda fuera) y `model.xLabel === "día"`
+
+#### Scenario: se re-bucketizan todas las fuentes al grano más grueso
+- GIVEN `key:{kind:"time",grain:"hour"}`, una fuente `a` con llave `por_dia` (grano `day`) y una fuente `b` con fechas ISO con hora
+- WHEN `runWidget`
+- THEN `b` se agrupa por día (no por hora), el join usa `grain:"day"` y hay exactamente un aviso `finer_than_source` (el de `a`)
+
+#### Scenario: rango personalizado
+- GIVEN `range:{kind:"absolute",from:"2026-10-01",to:"2026-10-07"}` y una tool cuyo `inputSchema.properties` declara `from` y `to`
+- WHEN `runWidget`
+- THEN `callTool` recibe `from:"2026-10-01T06:00:00.000Z"` y `to:"2026-10-08T06:00:00.000Z"`
+
+#### Scenario: args vacíos se podan
+- GIVEN `source.args = {workflow_id:"", motivo:null, q:"x"}`
+- WHEN `runWidget`
+- THEN `callTool` recibe `q:"x"` y NO recibe `workflow_id` ni `motivo`
 
 ---
 
@@ -577,10 +623,10 @@ export type ValidationIssue = {
   path: string;     // ej. "sources.1.measures.0"
   message: string;
 };
-export function validateWidget(widget: WidgetConfig, catalog: ToolInfo[]): { ok: boolean; obsolete: boolean; issues: ValidationIssue[] };
+export function validateWidget(widget: WidgetInput, catalog: ToolInfo[]): { ok: boolean; obsolete: boolean; issues: ValidationIssue[] };   // WidgetInput: id opcional
 ```
 
-`ok` = no hay issues `error`. `obsolete` = hay algún issue de deriva de catálogo: `tool_not_found`, `no_contract`, `opaque_tool`, `rowset_missing`, `measure_missing`, `key_missing` (el widget se marca "obsoleto" y NO se borra). Reglas: 0 fuentes → `no_sources`; >6 → `too_many_sources`; alias repetido → `duplicate_alias`; tool inexistente → `tool_not_found`; `readOnly:false` → `tool_not_readonly`; sin contrato / opaca → `no_contract` / `opaque_tool`; `rowSet` ausente de `extractRowSets` → `rowset_missing`; medida cuyo `path` no es columna (salvo `*` con `count`) → `measure_missing`; `agg` fuera de `allowedAggs` (p.ej. `sum` sobre `pct`) → `agg_not_allowed`; fuente sin medidas → `no_measures`; llave inexistente (`keyPath` o resolución por nombre/rol falla) → `key_missing` (warning si hay otras fuentes que sí la tienen, error si ninguna); args requeridos por `inputSchema.required` o por `x-requires-one-of` sin satisfacer (`source.args` no tiene al menos uno del grupo, ni la tool los recibe por rango) → `missing_required_args` (error, `message: "Falta indicar: session_id o phone"`); `chart:"pie"` con `key.kind` no `"dimension"` y sin llave temporal → warning `pie_needs_dimension`; `unpivot:true` sobre row set no `record` → `unpivot_needs_record`; llave dimensión cuya columna es `pii` → warning `pii_dimension` (`La dimensión "${label}" contiene datos personales.`).
+`ok` = no hay issues `error`. `obsolete` = hay algún issue de deriva de catálogo: `tool_not_found`, `no_contract`, `opaque_tool`, `rowset_missing`, `measure_missing`, `key_missing` (el widget se marca "obsoleto" y NO se borra). Reglas: 0 fuentes → `no_sources`; >6 → `too_many_sources`; alias repetido → `duplicate_alias`; tool inexistente → `tool_not_found`; `readOnly:false` → `tool_not_readonly`; sin contrato / opaca → `no_contract` / `opaque_tool`; `rowSet` ausente de `extractRowSets` → `rowset_missing`; medida cuyo `path` no es columna (salvo `*` con `count`) → `measure_missing`; `agg` fuera de `allowedAggs` (p.ej. `sum` sobre `pct`) → `agg_not_allowed`; fuente sin medidas → `no_measures`; llave inexistente (`keyPath` o resolución por nombre/rol falla) → `key_missing` (warning si hay otras fuentes que sí la tienen, error si ninguna); args requeridos por `inputSchema.required` o por `x-requires-one-of` sin satisfacer (`source.args` no tiene al menos uno del grupo, ni la tool los recibe por rango) → `missing_required_args` (error, `message: "Falta indicar: session_id o phone"`); `chart:"pie"` con `key.kind === "time"` → warning `pie_needs_dimension` (`"La torta se lee mejor con una dimensión como llave."`, `path:"chart"`; Q-05: la formulación original "key.kind no dimension y sin llave temporal" nunca se cumplía por tipos, así que se avisa cuando la llave es de tiempo); `unpivot:true` sobre row set no `record` → `unpivot_needs_record`; llave dimensión cuya columna es `pii` → warning `pii_dimension` (`La dimensión "${label}" contiene datos personales.`; es **warning, no error**: no bloquea el guardado; R-39). Esta regla es la de la capa pura: el editor de la UI además NO OFRECE columnas `pii` como llave (WBU-07, Q-01), de modo que `pii_dimension` solo se ve en tableros creados por API o editados a mano. No hay gating por args PII (`contractState` es cerrado, R-39; Q-02).
 
 #### Scenario: widget válido
 - GIVEN un widget del ejemplo de `board-persistence` BRD-01 y un catálogo con ambos contratos
@@ -612,6 +658,11 @@ export function validateWidget(widget: WidgetConfig, catalog: ToolInfo[]): { ok:
 - WHEN `validateWidget`
 - THEN warning `pii_dimension` (el widget sigue siendo `ok`)
 
+#### Scenario: torta con llave de tiempo
+- GIVEN `chart:"pie"` y `key:{kind:"time",grain:"day"}`
+- WHEN `validateWidget`
+- THEN warning `pie_needs_dimension` con `path:"chart"`; con `key:{kind:"dimension",by:"etapa"}` no aparece
+
 #### Scenario: 7 fuentes
 - GIVEN un widget con 7 fuentes
 - WHEN `validateWidget`
@@ -621,7 +672,9 @@ export function validateWidget(widget: WidgetConfig, catalog: ToolInfo[]): { ok:
 
 ### Requirement: WDP-11 Concurrencia acotada
 
-`mapWithLimit<T,R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]>` MUST ejecutar como máximo `limit` tareas simultáneas, preservar el orden del resultado y propagar la primera excepción solo si `fn` lanza (el llamador envuelve para no lanzar). `limit < 1` → se trata como 1.
+`mapWithLimit<T,R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]>` MUST ejecutar como máximo `limit` tareas simultáneas, preservar el orden del resultado y propagar la primera excepción solo si `fn` lanza (el llamador envuelve para no lanzar). `limit < 1` → se trata como 1. El límite de `mapWithLimit` vale **por llamada**: dos llamadas concurrentes pueden sumar `2 × limit` tareas. Por eso el tope de WBU-08 NO se implementa con `mapWithLimit`.
+
+`createLimiter(limit: number): { run<T>(fn: () => Promise<T>): Promise<T> }` (en `web/src/lib/concurrency.ts`) MUST devolver un **limitador FIFO compartido**: nunca hay más de `limit` tareas en vuelo entre TODOS los que llaman a `run` del mismo limitador, las tareas en espera se atienden en orden de llegada, el cupo liberado pasa directo al siguiente en la cola (sin ventana para colarse), una tarea que rechaza libera su cupo y propaga el error a quien la llamó, y `limit < 1` se trata como 1. Es la pieza que usa `BoardsView` para el tope global de 2 widgets en `loading` (CODE-REVIEW MED-04).
 
 #### Scenario: nunca más de N
 - GIVEN 6 tareas que miden concurrencia y `limit = 2`
@@ -632,6 +685,16 @@ export function validateWidget(widget: WidgetConfig, catalog: ToolInfo[]): { ok:
 - GIVEN `[]`
 - WHEN se ejecuta
 - THEN `[]`
+
+#### Scenario: el limitador es global entre llamadas
+- GIVEN `createLimiter(2)` y 6 tareas lanzadas en dos tandas concurrentes de 3 (cada tanda llama `limiter.run` por tarea)
+- WHEN se ejecutan, midiendo concurrencia
+- THEN el máximo simultáneo observado es 2 (no 4) y las tareas empiezan en orden de llegada
+
+#### Scenario: una tarea que falla libera el cupo
+- GIVEN `createLimiter(1)` con una tarea que rechaza y otra en espera
+- WHEN la primera rechaza
+- THEN la promesa de la primera rechaza con su error y la segunda se ejecuta y resuelve
 
 ---
 
@@ -665,7 +728,7 @@ export function validateWidget(widget: WidgetConfig, catalog: ToolInfo[]): { ok:
 | WDP-08 `chartModel`/`formatByUnit` | | | | X | | usa | |
 | WDP-09 `runWidget` | | | | X | | usa | |
 | WDP-10 `validateWidget` | | | | X | | usa | |
-| WDP-11 `mapWithLimit` | | | | X | | usa | |
+| WDP-11 `mapWithLimit` + `createLimiter` | | | | X (`createLimiter` agregado en el arreglo MED-04) | | usa | |
 | WDP-12 `SLA_BREACHED` | | | | X | | | |
 
 Orden TDD sugerido dentro de L3: `timeBuckets` → `aggregate` → `rowSets` → `flatten` → `partial` → `join` → `chartModel`+`formatByUnit` → `validateWidget` → `concurrency` → `runWidget` → `SLA_BREACHED`.
