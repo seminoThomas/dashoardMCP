@@ -36,6 +36,13 @@ test("tool ausente → obsolete", () => {
   assert.equal(v.obsolete, true);
 });
 
+test("los mensajes citan la etiqueta amigable de la tool, no el nombre técnico", () => {
+  const missing = validateWidget(widget(), []).issues.find((i) => i.code === "tool_not_found")!;
+  assert.ok(missing.message.includes("Tasa de derivación a humano") && !missing.message.includes("obs__"), missing.message);
+  const write = validateWidget(widget(), catalogFor(tool("obs__metrics_handoff_rate", handoffRateSchema, { readOnly: false, title: "Mi título" }))).issues.find((i) => i.code === "tool_not_readonly")!;
+  assert.ok(write.message.includes("Mi título") && !write.message.includes("obs__"), write.message);
+});
+
 test("0 fuentes, 7 fuentes y alias repetido", () => {
   assert.ok(validateWidget(widget({ sources: [] }), catalog).issues.some((i) => i.code === "no_sources"));
   const seven = Array.from({ length: 7 }, (_, i) => src(`a${i}`, "obs__metrics_handoff_rate", "data.por_dia", [{ path: "tasa_pct", agg: "avg" }]));

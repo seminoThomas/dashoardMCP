@@ -1,5 +1,6 @@
 import { LIMITS, type WidgetInput } from "./boardTypes";
 import { allowedAggs, contractState, extractRowSets, readRequiresOneOf, resolveKeyColumn } from "./rowSets";
+import { toolLabel } from "./toolLabels";
 import type { ToolInfo } from "./types";
 
 export type ValidationIssue = {
@@ -22,8 +23,8 @@ export function validateWidget(widget: WidgetInput, catalog: ToolInfo[]): { ok: 
     if (aliases.has(s.alias)) add("duplicate_alias", "error", `${p}.alias`, `Alias repetido: ${s.alias}`);
     aliases.add(s.alias);
     const info = catalog.find((t) => t.name === s.tool);
-    if (!info) return add("tool_not_found", "error", `${p}.tool`, `La tool ${s.tool} no está en el catálogo.`);
-    if (!info.readOnly) return add("tool_not_readonly", "error", `${p}.tool`, `La tool ${s.tool} no es de solo lectura.`);
+    if (!info) return add("tool_not_found", "error", `${p}.tool`, `Los datos «${toolLabel({ name: s.tool })}» no están en el catálogo.`);
+    if (!info.readOnly) return add("tool_not_readonly", "error", `${p}.tool`, `Los datos «${toolLabel(info)}» no son de solo lectura.`);
     const st = contractState(info);
     if (!st.buildable) return add(st.reason === "opaque" ? "opaque_tool" : st.reason === "no_rowsets" ? "rowset_missing" : "no_contract", "error", `${p}.tool`, st.message);
     const rs = extractRowSets(info.outputSchema).find((r) => r.path === s.rowSet);

@@ -9,7 +9,8 @@ import { contractState, extractPartialFlags, extractRowSets, resolveKeyColumn, t
 import { pruneEmptyArgs } from "./sourceArgs";
 import { bucketTime, grainRank, isFinerThan, type Grain } from "./timeBuckets";
 import type { ToolInfo, ToolResult } from "./types";
-import { buildWidgetArgs, roundedRange } from "./widgets";
+import { resolveRange } from "./dateRange";
+import { buildWidgetArgs } from "./widgets";
 
 export type RunDeps = { catalog: ToolInfo[]; callTool: (tool: string, args: Record<string, unknown>) => Promise<ToolResult>; now?: Date };
 export type SourceRunState = { alias: string; state: ResultState | "obsolete"; partial: boolean; rows: number; message?: string };
@@ -22,7 +23,7 @@ const GRAIN_WORD: Record<Grain, string> = { hour: "hora", day: "día", week: "se
 const hasLocalOffset = (v: unknown) => typeof v === "string" && /[+-]\d{2}:?\d{2}$/.test(v) && !/[+-]00:?00$/.test(v);
 
 export async function runWidget(widget: WidgetInput, deps: RunDeps): Promise<WidgetRun> {
-  const range = roundedRange(widget.range.days, deps.now);
+  const range = resolveRange(widget.range, deps.now);
   const warnings: Warning[] = [];
   const states: SourceRunState[] = new Array(widget.sources.length);
   const inputs: JoinInput[] = [];

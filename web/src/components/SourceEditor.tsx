@@ -3,8 +3,12 @@ import { setSourceArg } from "../lib/sourceArgs";
 import { allowedAggs, extractRowSets, readRequiresOneOf, type Column, type RowSet } from "../lib/rowSets";
 import { fieldsFromSchema } from "../lib/schemaForm";
 import { keyColumnsFor, removeMeasure, setMeasure } from "../lib/widgetDraft";
+import { AGG_OPTIONS, FIELD_HELP, aggLabel, helpId } from "../lib/fieldHelp";
+import { humanizeKey } from "../lib/format";
+import { toolLabel } from "../lib/toolLabels";
 import type { AggName, SourceSpec, WidgetInput } from "../lib/boardTypes";
 import type { Catalog } from "../lib/types";
+import { Hint } from "./FieldHint";
 import { SourcePicker } from "./SourcePicker";
 
 const safeRowSets = (schema: Record<string, unknown> | undefined): RowSet[] => {
@@ -79,52 +83,59 @@ export function SourceEditor({
     <div className="source-card">
       <div className="source-head">
         <span className="badge source-alias">{source.alias}</span>
-        <span className="source-tool muted">{source.tool || "sin tool"}</span>
+        <span className="source-tool muted" title={source.tool || undefined}>{source.tool ? toolLabel(info ?? { name: source.tool }) : "Sin datos elegidos"}</span>
         <span className="spacer" />
         <button type="button" className="btn secondary sm" onClick={onRemove}>Quitar</button>
       </div>
 
-      <SourcePicker catalog={catalog} value={source.tool} onPick={pickTool} />
+      <SourcePicker catalog={catalog} value={source.tool} onPick={pickTool} alias={alias} />
 
       {(rowSets.length > 0 || rs) && (
         <div className="fields">
-          <div className="field"><label htmlFor={`rs-${source.alias}`}>Conjunto de filas</label>
-            <select id={`rs-${source.alias}`} value={source.rowSet} onChange={(e) => pickRowSet(e.target.value)}>
+          <div className="field"><label htmlFor={`rs-${alias}`}>{FIELD_HELP["source.rowSet"].label}</label>
+            <select id={`rs-${alias}`} aria-describedby={helpId("source.rowSet", alias)} value={source.rowSet} onChange={(e) => pickRowSet(e.target.value)}>
               {rowSets.map((r) => <option key={r.path} value={r.path}>{r.label}</option>)}
             </select>
+            <Hint field="source.rowSet" suffix={alias} />
           </div>
-          <div className="field"><label htmlFor={`key-${source.alias}`}>Columna llave</label>
-            <select id={`key-${source.alias}`} value={source.keyPath ?? ""} onChange={(e) => onChange({ ...source, keyPath: e.target.value || undefined })}>
+          <div className="field"><label htmlFor={`key-${alias}`}>{FIELD_HELP["source.keyPath"].label}</label>
+            <select id={`key-${alias}`} aria-describedby={helpId("source.keyPath", alias)} value={source.keyPath ?? ""} onChange={(e) => onChange({ ...source, keyPath: e.target.value || undefined })}>
               <option value="">Automática</option>
               {keyCols.map((c) => <option key={c.path} value={c.path}>{c.label}</option>)}
             </select>
+            <Hint field="source.keyPath" suffix={alias} />
           </div>
         </div>
       )}
 
       {rs?.kind === "record" && (
-        <label className="check">
-          <input type="checkbox" checked={!!source.unpivot} onChange={(e) => onChange({ ...source, unpivot: e.target.checked })} /> Despivotar medidas (una barra por medida)
-        </label>
+        <div className="field">
+          <label className="check" htmlFor={`unpivot-${alias}`}>
+            <input id={`unpivot-${alias}`} type="checkbox" aria-describedby={helpId("source.unpivot", alias)} checked={!!source.unpivot} onChange={(e) => onChange({ ...source, unpivot: e.target.checked })} /> {FIELD_HELP["source.unpivot"].label} (una barra por medida)
+          </label>
+          <Hint field="source.unpivot" suffix={alias} />
+        </div>
       )}
 
       {rs && (
-        <fieldset>
-          <legend>Medidas</legend>
-          {source.measures.length === 0 && <p className="muted">Agregá al menos una medida.</p>}
+        <fieldset aria-describedby={helpId("source.measures", alias)}>
+          <legend>{FIELD_HELP["source.measures"].label}</legend>
+          <Hint field="source.measures" suffix={alias} />
+          {source.measures.length > 0 && <p className="hint"><strong>{FIELD_HELP["source.measureAgg"].label}:</strong> {FIELD_HELP["source.measureAgg"].hint} <strong>{FIELD_HELP["source.measureLabel"].label}:</strong> {FIELD_HELP["source.measureLabel"].hint}</p>}
+          {source.measures.length === 0 && <p className="muted">Agregá al menos una medida para que haya algo que graficar.</p>}
           {source.measures.map((m, i) => {
             const col = m.path === "*" ? defaultColumn("*") : rs.columns.find((c) => c.path === m.path);
             const aggs: AggName[] = m.path === "*" ? ["count"] : col ? allowedAggs(col) : [];
             return (
               <div className="measure-row" key={i}>
-                <select aria-label="Columna" value={m.path} onChange={(e) => { const removed = removeMeasure(source, m.path); onChange(setMeasure(removed, e.target.value === "*" ? defaultColumn("*") : (rs.columns.find((c) => c.path === e.target.value) ?? defaultColumn(e.target.value)), e.target.value === "*" ? "count" : undefined)); }}>
+                <select aria-label={FIELD_HELP["source.measureColumn"].label} title={FIELD_HELP["source.measureColumn"].hint} value={m.path} onChange={(e) => { const removed = removeMeasure(source, m.path); onChange(setMeasure(removed, e.target.value === "*" ? defaultColumn("*") : (rs.columns.find((c) => c.path === e.target.value) ?? defaultColumn(e.target.value)), e.target.value === "*" ? "count" : undefined)); }}>
                   {measureCols.map((c) => <option key={c.path} value={c.path}>{c.label}{c.pii ? " (datos personales)" : ""}</option>)}
                   <option value="*">Filas (*)</option>
                 </select>
-                <select aria-label="Agregación" value={m.agg} onChange={(e) => onChange(setMeasure(source, col ?? defaultColumn(m.path), e.target.value as AggName))}>
-                  {aggs.map((a) => <option key={a} value={a}>{a}</option>)}
+                <select aria-label={FIELD_HELP["source.measureAgg"].label} title={FIELD_HELP["source.measureAgg"].hint} value={m.agg} onChange={(e) => onChange(setMeasure(source, col ?? defaultColumn(m.path), e.target.value as AggName))}>
+                  {aggs.map((a) => <option key={a} value={a} title={AGG_OPTIONS.find((o) => o.value === a)?.hint}>{aggLabel(a)}</option>)}
                 </select>
-                <input aria-label="Etiqueta" placeholder="Etiqueta (opcional)" value={m.label ?? ""} onChange={(e) => onChange({ ...source, measures: source.measures.map((x, j) => (j === i ? { ...x, label: e.target.value || undefined } : x)) })} />
+                <input aria-label={FIELD_HELP["source.measureLabel"].label} title={FIELD_HELP["source.measureLabel"].hint} placeholder="Etiqueta (opcional)" value={m.label ?? ""} onChange={(e) => onChange({ ...source, measures: source.measures.map((x, j) => (j === i ? { ...x, label: e.target.value || undefined } : x)) })} />
                 <button type="button" className="btn secondary" onClick={() => onChange(removeMeasure(source, m.path))}>Quitar</button>
               </div>
             );
@@ -141,26 +152,30 @@ export function SourceEditor({
 
       {argFields.length > 0 && (
         <fieldset>
-          <legend>Parámetros</legend>
+          <legend>{FIELD_HELP["source.args"].label}</legend>
+          <Hint field="source.args" suffix={alias} />
           <div className="fields">
             {argFields.map((f) => {
               const id = `arg-${source.alias}-${f.name}`;
               const text = drafts[f.name] ?? (source.args[f.name] === undefined || source.args[f.name] === null ? "" : typeof source.args[f.name] === "object" ? JSON.stringify(source.args[f.name]) : String(source.args[f.name]));
               const err = argErrors[f.name];
+              const descId = `${id}-desc`;
+              const describedBy = [f.description ? descId : "", err ? `${id}-err` : ""].filter(Boolean).join(" ") || undefined;
               return (
                 <div className="field" key={f.name}>
-                  <label htmlFor={id}>{f.label}{requiredArgs.has(f.name) ? " *" : ""}</label>
+                  <label htmlFor={id}>{humanizeKey(f.name)}{requiredArgs.has(f.name) ? " *" : ""}</label>
+                  {f.description && <p id={descId} className="hint">{f.description}</p>}
                   {f.kind === "enum" ? (
-                    <select id={id} value={text} onChange={(e) => setArg(f.name, e.target.value)}>
+                    <select id={id} aria-describedby={describedBy} value={text} onChange={(e) => setArg(f.name, e.target.value)}>
                       <option value="">—</option>
                       {(f.options ?? []).map((o) => <option key={o} value={o}>{o}</option>)}
                     </select>
                   ) : f.kind === "boolean" ? (
-                    <input id={id} type="checkbox" checked={source.args[f.name] === true} onChange={(e) => setArg(f.name, e.target.checked)} />
+                    <input id={id} type="checkbox" aria-describedby={describedBy} checked={source.args[f.name] === true} onChange={(e) => setArg(f.name, e.target.checked)} />
                   ) : (
-                    <input id={id} value={text} aria-invalid={err ? true : undefined} onChange={(e) => setArg(f.name, e.target.value)} />
+                    <input id={id} value={text} aria-describedby={describedBy} aria-invalid={err ? true : undefined} onChange={(e) => setArg(f.name, e.target.value)} />
                   )}
-                  {err && <p className="note" role="alert">{err}</p>}
+                  {err && <p id={`${id}-err`} className="note" role="alert">{err}</p>}
                 </div>
               );
             })}

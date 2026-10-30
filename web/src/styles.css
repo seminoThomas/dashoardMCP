@@ -201,6 +201,19 @@ table.data th { color: var(--muted); font-weight: 600; position: sticky; top: 0;
 .check { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .measure-add { margin-top: var(--space-2); }
 .measure-add select { border-style: dashed; background: transparent; color: var(--muted); }
+
+/* Ayuda visible bajo cada campo (no depende del hover) y guía plegable. */
+.hint { margin: 0; font-size: 12px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+.editor p { display: block; overflow: visible; }   /* anula el recorte a 3 líneas de `.card p` */
+.editor .hint-current { color: var(--text); }
+.hint code, .tech-name code { font-size: 11px; background: var(--code-bg); padding: 0 4px; border-radius: var(--radius-sm); }
+.editor-section > .hint { margin-top: calc(-1 * var(--space-1)); }
+.source-card legend + .hint { margin-bottom: var(--space-2); }
+.editor-intro { background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-2) var(--space-3); }
+.editor-intro summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+.intro-steps { margin: var(--space-2) 0 0; padding-left: 20px; font-size: 13px; display: grid; gap: var(--space-1); }
+.range-custom { display: grid; gap: var(--space-2); }
+.empty-sources { padding: var(--space-3); border: 1px dashed var(--border); border-radius: var(--radius-md); background: var(--panel); }
 .issue { margin: var(--space-1) 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); font-size: 13px; border-left: 3px solid currentColor; font-weight: 500; }
 .issue.error { background: var(--bad-bg); color: var(--bad); }
 .issue.warning { background: var(--warn-bg); color: var(--warn); }

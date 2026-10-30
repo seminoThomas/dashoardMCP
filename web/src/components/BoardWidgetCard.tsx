@@ -1,5 +1,6 @@
 import { Suspense, lazy } from "react";
 import { cardClass } from "../lib/boardLayout";
+import { formatRangeLabel } from "../lib/dateRange";
 import { sourceChip } from "../lib/sourcePicker";
 import type { WidgetRun } from "../lib/runWidget";
 import type { WidgetConfig } from "../lib/boardTypes";
@@ -58,6 +59,7 @@ export function BoardWidgetCard({
           {state.run.sources.map((s) => (s.partial ? <span key={`p${s.alias}`} className="badge">muestra parcial</span> : null))}
         </p>
       )}
+      {widget.range.kind === "absolute" && <p className="muted">Rango fijo: {formatRangeLabel(widget.range)}</p>}
       {state.at && <p className="muted">Actualizado {hhmm(state.at)}</p>}
     </div>
   );

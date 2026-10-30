@@ -39,6 +39,17 @@ test("empty y not_found → source_empty", async () => {
   }
 });
 
+test("rango absoluto: manda from/to en hora CDMX (determinista, no depende de now)", async () => {
+  const seen: Record<string, unknown>[] = [];
+  const w = { ...aSource, range: { kind: "absolute", from: "2026-10-01", to: "2026-10-07" } } as typeof aSource;
+  for (const n of [now, new Date("2027-05-05T00:00:00Z")]) {
+    await runWidget(w, { catalog, callTool: async (_t, args) => { seen.push(args); return { ok: true, data: {} }; }, now: n });
+  }
+  assert.equal(seen[0].from, "2026-10-01T06:00:00.000Z");
+  assert.equal(seen[0].to, "2026-10-08T06:00:00.000Z");
+  assert.deepEqual(seen[0], seen[1]);
+});
+
 test("fuente obsoleta no llama a callTool", async () => {
   let called = false;
   const w = widget({ sources: [src("a", "obs__metrics_handoff_rate", "data.items", [{ path: "tasa_pct", agg: "avg" }])] });
