@@ -4,7 +4,7 @@ import { LIMITS, type Board, type BoardInput, type BoardSummary, type WidgetConf
 import { moveWidget, nextOrder, sortedWidgets } from "../lib/boardLayout";
 import { applyWidgetDraft } from "../lib/boardWidgets";
 import { BoardSaver, type PutFn, type SaveResult, type SaverState } from "../lib/boardSaver";
-import { mapWithLimit } from "../lib/concurrency";
+import { createLimiter } from "../lib/concurrency";
 import { RunRegistry } from "../lib/runRegistry";
 import { runWidget } from "../lib/runWidget";
 import { emptyWidget } from "../lib/widgetDraft";
@@ -12,6 +12,9 @@ import { validateWidget } from "../lib/validateWidget";
 import type { Catalog } from "../lib/types";
 import { BoardWidgetCard, type WidgetPhase } from "./BoardWidgetCard";
 import { WidgetEditor } from "./WidgetEditor";
+
+// WBU-08: tope GLOBAL de 2 widgets en ejecución, compartido por "Actualizar todo", el efecto de carga y "Actualizar" por tarjeta.
+const widgetLimiter = createLimiter(2);
 
 const errorMessage = (err: unknown) => {
   if (err instanceof ApiError && err.status === 401) return "Token inválido: volvé a ingresarlo.";
@@ -84,18 +87,21 @@ export function BoardsView({ catalog, active }: { catalog: Catalog; active: bool
 
   const runOne = async (w: WidgetConfig) => {
     const n = registry.current.start(w.id);
-    setStates((st) => ({ ...st, [w.id]: { phase: "loading" } }));
-    try {
-      const run = await runWidget(w, { catalog: catalog.tools, callTool: callToolForWidget });
-      if (registry.current.isCurrent(w.id, n)) setStates((st) => ({ ...st, [w.id]: { phase: "ok", run, at: new Date() } }));
-    } catch (e) {
-      if (registry.current.isCurrent(w.id, n)) setStates((st) => ({ ...st, [w.id]: { phase: "error", message: e instanceof Error ? e.message : String(e) } }));
-    }
+    await widgetLimiter.run(async () => {
+      if (!registry.current.isCurrent(w.id, n)) return;     // una ejecución más nueva lo reemplazó mientras esperaba cupo
+      setStates((st) => ({ ...st, [w.id]: { phase: "loading" } }));
+      try {
+        const run = await runWidget(w, { catalog: catalog.tools, callTool: (tool, args) => callToolForWidget(tool, args, { catalogStale: catalog.stale }) });
+        if (registry.current.isCurrent(w.id, n)) setStates((st) => ({ ...st, [w.id]: { phase: "ok", run, at: new Date() } }));
+      } catch (e) {
+        if (registry.current.isCurrent(w.id, n)) setStates((st) => ({ ...st, [w.id]: { phase: "error", message: e instanceof Error ? e.message : String(e) } }));
+      }
+    });
   };
   const runAll = () => {
     if (!board) return;
     const runnable = board.widgets.filter((w) => !validateWidget(w, catalog.tools).obsolete);
-    void mapWithLimit(runnable, 2, runOne);
+    for (const w of runnable) void runOne(w);
   };
 
   useEffect(() => {
@@ -209,6 +215,7 @@ export function BoardsView({ catalog, active }: { catalog: Catalog; active: bool
                 state={states[(w as WidgetConfig).id] ?? { phase: "idle" }}
                 obsolete={validateWidget(w, catalog.tools).obsolete}
                 blocked={blocked}
+                active={active}
                 canUp={i > 0}
                 canDown={i < arr.length - 1}
                 onRefresh={() => void runOne(w as WidgetConfig)}
