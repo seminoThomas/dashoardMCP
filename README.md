@@ -36,6 +36,7 @@ El selector del chat lista los modelos de chat de HelmCode. Tool calling todaví
 - Los tableros del constructor de gráficos viven en un único `boards.json` dentro de `DASHBOARD_DATA_DIR` (default `./data`, ignorado por git).
 - Antes de cada escritura se guarda un backup `boards.json.bak` (una sola generación). Si el `boards.json` no es JSON válido o no cumple el esquema, se aparta como `boards.corrupt-<epochMs>.json` y el servidor arranca vacío.
 - Restauración manual (con el servidor detenido): copiar `boards.json.bak` sobre `boards.json` y volver a arrancar.
+- **Advertencia antes de un rollback de versión.** Si `boards.json` contiene aunque sea UN tablero que no cumple el esquema (por ejemplo, tras volver a una versión anterior que no conoce los rangos personalizados `absolute`, o si se bajaron los límites), el archivo COMPLETO se aparta como `boards.corrupt-<epochMs>.json` y el servidor arranca vacío: todos los tableros "desaparecen" para todos. Antes de hacer rollback, copiá `boards.json` a un lugar seguro; si ya pasó, restauralo con el servidor detenido (copiá la copia, o `boards.corrupt-<epochMs>.json`, sobre `boards.json`) y volvé a arrancar con una versión que entienda ese formato. Este comportamiento es intencional (BRD-04).
 - En producción `DASHBOARD_DATA_DIR` **debe** ser un volumen persistente. Los tableros son solo configuración (tools, args y medidas): no contienen datos de clientes.
 
 ## Caché de lecturas
