@@ -6,6 +6,8 @@ export type ToolInfo = {
   outputSchema?: Record<string, unknown>;
   readOnly: boolean;
   async: boolean;
+  /** Nombre amigable declarado por el MCP (tool.title o annotations.title), si lo hay. */
+  title?: string;
 };
 
 export type ToolResult = {
@@ -19,10 +21,11 @@ export type ToolResult = {
 
 type McpTool = {
   name: string;
+  title?: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
   outputSchema?: unknown;
-  annotations?: { readOnlyHint?: boolean };
+  annotations?: { readOnlyHint?: boolean; title?: string };
 };
 
 const ASYNC_MARKER = "Operación asíncrona";
@@ -31,8 +34,10 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v ===
 
 export function toToolInfo(tool: McpTool): ToolInfo {
   const description = tool.description ?? "";
+  const title = (tool.title ?? tool.annotations?.title)?.trim();
   return {
     name: tool.name,
+    ...(title ? { title } : {}),
     domain: tool.name.includes("__") ? tool.name.split("__")[0] : "otros",
     description,
     inputSchema: tool.inputSchema ?? { type: "object", properties: {} },

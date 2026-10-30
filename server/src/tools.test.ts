@@ -57,6 +57,16 @@ test("toToolInfo: outputSchema no plano se ignora", () => {
   }
 });
 
+test("toToolInfo: title sale de tool.title o, si no, de annotations.title", () => {
+  assert.equal(toToolInfo({ name: "a__b", title: "Directo", annotations: { title: "Anot" } }).title, "Directo");
+  assert.equal(toToolInfo({ name: "a__b", annotations: { title: "Anot", readOnlyHint: true } }).title, "Anot");
+});
+
+test("toToolInfo: sin title no trae la clave (ni vacío)", () => {
+  assert.equal(Object.hasOwn(toToolInfo({ name: "a__b" }), "title"), false);
+  assert.equal(Object.hasOwn(toToolInfo({ name: "a__b", title: "  " }), "title"), false);
+});
+
 test("parseToolResult: parsea el JSON que envía el MCP", () => {
   const r = parseToolResult({
     content: [{ type: "text", text: JSON.stringify({ ok: true, data: { n: 1 }, trace_id: "t1", took_ms: 12 }) }],

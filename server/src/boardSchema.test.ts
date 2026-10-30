@@ -109,6 +109,34 @@ test("range days y layout span fuera de rango", () => {
   assert.equal(boardInputSchema.safeParse({ name: "X", widgets: [validWidget({ layout: { order: 0, span: 3 } })] }).success, false);
 });
 
+const withRange = (range: unknown) => boardInputSchema.safeParse({ name: "X", widgets: [validWidget({ range })] });
+
+test("range absolute: válido, igual día y 90 días inclusive", () => {
+  assert.equal(withRange({ kind: "absolute", from: "2026-10-01", to: "2026-10-07" }).success, true);
+  assert.equal(withRange({ kind: "absolute", from: "2026-10-01", to: "2026-10-01" }).success, true);
+  assert.equal(withRange({ kind: "absolute", from: "2026-07-01", to: "2026-09-28" }).success, true);
+});
+
+test("range absolute: fecha irreal, orden y ancho con mensajes en español", () => {
+  const msgs = (r: unknown) => { const x = withRange(r); return x.success ? [] : x.error.issues.map((i) => i.message); };
+  assert.equal(withRange({ kind: "absolute", from: "2026-02-31", to: "2026-03-05" }).success, false);
+  assert.ok(msgs({ kind: "absolute", from: "2026-02-31", to: "2026-03-05" }).includes("La fecha «Desde» no es válida. Usá el formato AAAA-MM-DD."));
+  assert.ok(msgs({ kind: "absolute", from: "2026-10-08", to: "2026-10-01" }).includes("La fecha «Desde» no puede ser posterior a «Hasta»."));
+  assert.ok(msgs({ kind: "absolute", from: "2026-07-01", to: "2026-09-29" }).includes("El rango no puede superar 90 días."));
+  assert.equal(withRange({ kind: "absolute", from: "2026-10-01" }).success, false);
+  assert.equal(withRange({ kind: "absolute", from: "2026-10-01T00:00:00Z", to: "2026-10-02" }).success, false);
+});
+
+test("compat: boards guardados con relative siguen cargando", () => {
+  const iso = "2026-10-01T00:00:00.000Z";
+  const board = { id: "b_8f2a91c3", name: "Operación", version: 1, createdAt: iso, updatedAt: iso, widgets: [{ ...validWidget({ range: { kind: "relative", days: 30 } }), id: "w_91c3aa20" }] };
+  const r = boardsFileSchema.safeParse({ schemaVersion: 1, boards: [board] });
+  assert.equal(r.success, true);
+  if (r.success) assert.deepEqual(r.data.boards[0].widgets[0].range, { kind: "relative", days: 30 });
+  assert.equal(withRange({ kind: "relative", days: 7 }).success, true);
+  assert.equal(withRange({ kind: "other", days: 7 }).success, false);
+});
+
 test("id de widget duplicado", () => {
   const w = () => validWidget({ id: "w_0000000a" });
   const r = boardInputSchema.safeParse({ name: "X", widgets: [w(), w()] });

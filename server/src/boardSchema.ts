@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { LIMITS } from "./boardLimits.js";
+import { isRealDay, validateAbsoluteRange } from "./dateRange.js";
 export { LIMITS };
 
 const trimmed = (max: number) => z.string().trim().min(1).max(max);
@@ -40,7 +41,17 @@ export const keySchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("time"), grain: grainSchema }),
   z.object({ kind: z.literal("dimension"), by: trimmed(60) }),
 ]);
-export const rangeSchema = z.object({ kind: z.literal("relative"), days: z.number().int().min(1).max(90) });
+const relativeRangeSchema = z.object({ kind: z.literal("relative"), days: z.number().int().min(1).max(90) });
+const absoluteRangeSchema = z.object({
+  kind: z.literal("absolute"),
+  from: z.string().refine(isRealDay, "La fecha «Desde» no es válida. Usá el formato AAAA-MM-DD."),
+  to: z.string().refine(isRealDay, "La fecha «Hasta» no es válida. Usá el formato AAAA-MM-DD."),
+});
+export const rangeSchema = z.discriminatedUnion("kind", [relativeRangeSchema, absoluteRangeSchema]).superRefine((r, ctx) => {
+  if (r.kind !== "absolute" || !isRealDay(r.from) || !isRealDay(r.to)) return;     // formato: ya lo reportan los campos
+  const msg = validateAbsoluteRange(r.from, r.to);
+  if (msg) ctx.addIssue({ code: "custom", path: ["to"], message: msg });
+});
 export const layoutSchema = z.object({ order: z.number().int().min(0), span: z.union([z.literal(1), z.literal(2)]) });
 
 const widgetId = z.string().regex(/^w_[0-9a-f]{8}$/);
