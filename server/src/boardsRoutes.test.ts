@@ -132,6 +132,62 @@ test("POST body demasiado grande → 413", async () => {
   assert.equal(((await res.json()) as { error: string }).error, "payload_too_large");
 });
 
+test("POST ignora los ids de widget enviados por el cliente; PUT conserva los existentes (BRD-01)", async () => {
+  const { app } = setup();
+  const res = await post(app, "/api/boards", boardBody({ widgets: [widget({ id: "w_0000000f" })] }));
+  assert.equal(res.status, 201);
+  const b = ((await res.json()) as { board: { id: string; widgets: { id: string }[] } }).board;
+  assert.match(b.widgets[0].id, /^w_[0-9a-f]{8}$/);
+  assert.notEqual(b.widgets[0].id, "w_0000000f");
+  const put1 = await put(app, b.id, { ...boardBody({ widgets: [widget({ id: b.widgets[0].id })] }), baseVersion: 1 });
+  assert.equal(put1.status, 200);
+  assert.equal(((await put1.json()) as { board: { widgets: { id: string }[] } }).board.widgets[0].id, b.widgets[0].id);
+});
+
+/** Request cuyo cuerpo revienta si alguien lo lee: demuestra que no se lee. */
+const poisonedBody = (onRead: () => void, chunks = 1) => {
+  let n = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(ctrl) { onRead(); if (n++ >= chunks) { ctrl.close(); return; } ctrl.enqueue(new Uint8Array(100_000)); },
+  });
+};
+const streamedReq = (method: string, path: string, body: ReadableStream<Uint8Array>, headers: Record<string, string>) =>
+  new Request(`http://localhost${path}`, { method, headers: { "content-type": "application/json", ...auth, ...headers }, body, duplex: "half" } as RequestInit);
+const streamed = (app: ReturnType<typeof setup>["app"], method: string, path: string, body: ReadableStream<Uint8Array>, headers: Record<string, string>) =>
+  app.request(streamedReq(method, path, body, headers));
+
+test("content-length ya excedido → 413 sin leer el cuerpo (POST y PUT) (BAJO-07)", async () => {
+  const { app } = setup();
+  const b = await newBoard(app);
+  for (const [method, path] of [["POST", "/api/boards"], ["PUT", `/api/boards/${b.id}`]] as const) {
+    const req = streamedReq(method, path, poisonedBody(() => undefined), { "content-length": "300000" });
+    const res = await app.request(req);
+    assert.equal(res.status, 413, method);
+    assert.equal(((await res.json()) as { error: string }).error, "payload_too_large");
+    assert.equal(req.bodyUsed, false, `${method}: no debía leerse el cuerpo`);
+  }
+});
+
+test("sin content-length, el tamaño real se valida leyendo y se corta al pasar el límite (BAJO-07)", async () => {
+  const { app } = setup();
+  let reads = 0;
+  const res = await streamed(app, "POST", "/api/boards", poisonedBody(() => reads++, 50), {});
+  assert.equal(res.status, 413);
+  assert.ok(reads < 10, `se leyeron ${reads} trozos de 50`);
+});
+
+test("content-length mentiroso (menor que el cuerpo real) → 413 por tamaño real", async () => {
+  const { app } = setup();
+  const res = await post(app, "/api/boards", "x".repeat(300_000), { ...auth, "content-length": "10" });
+  assert.equal(res.status, 413);
+});
+
+test("content-length inválido se ignora y el cuerpo normal se acepta", async () => {
+  const { app } = setup();
+  const res = await post(app, "/api/boards", boardBody(), { ...auth, "content-length": "abc" });
+  assert.equal(res.status, 201);
+});
+
 test("POST 101.º tablero → 409 limit_reached", async () => {
   const { app } = setup();
   for (let i = 0; i < 100; i++) assert.equal((await post(app, "/api/boards", boardBody({ name: `B${i}` }))).status, 201);

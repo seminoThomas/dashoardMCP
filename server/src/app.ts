@@ -32,6 +32,22 @@ const chatBody = z.object({
     .max(100),
 });
 
+/** Lee el cuerpo como UTF-8 sin pasar de `max` bytes; devuelve null (y cancela el stream) si se excede. */
+async function readTextLimited(body: ReadableStream<Uint8Array> | null, max: number): Promise<string | null> {
+  if (!body) return "";
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) { await reader.cancel().catch(() => undefined); return null; }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));   // igual que Request.text(): UTF-8 sin BOM
+}
+
 function safeEqual(a: string, b: string): boolean {
   const x = Buffer.from(a);
   const y = Buffer.from(b);
@@ -62,8 +78,13 @@ export function createApp(deps: AppDeps): Hono {
   };
   const unavailable = (c: Context) => c.json({ error: "boards_unavailable" }, 503);
   async function readJson(c: Context): Promise<{ ok: true; json: unknown } | { ok: false; res: Response }> {
-    const text = await c.req.text();
-    if (Buffer.byteLength(text, "utf8") > LIMITS.maxBodyBytes) return { ok: false, res: c.json({ error: "payload_too_large" }, 413) };
+    const tooLarge = { ok: false as const, res: c.json({ error: "payload_too_large" }, 413) };
+    // 1) content-length ya excedido → 413 sin leer una sola parte del cuerpo.
+    const declared = Number(c.req.header("content-length"));
+    if (Number.isFinite(declared) && declared > LIMITS.maxBodyBytes) return tooLarge;
+    // 2) el tamaño real se valida igual (content-length ausente o mentiroso): se lee por trozos y se corta al pasar el límite.
+    const text = await readTextLimited(c.req.raw.body, LIMITS.maxBodyBytes);
+    if (text === null) return tooLarge;
     try { return { ok: true, json: JSON.parse(text) }; }
     catch { return { ok: false, res: c.json({ error: "invalid_body", message: "JSON inválido" }, 400) }; }
   }
