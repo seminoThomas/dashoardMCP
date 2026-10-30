@@ -7,6 +7,7 @@ import { BoardSaver, type PutFn, type SaveResult, type SaverState } from "../lib
 import { createLimiter } from "../lib/concurrency";
 import { RunRegistry } from "../lib/runRegistry";
 import { runWidget } from "../lib/runWidget";
+import { decideSaveOutcome } from "../lib/saveOutcome";
 import { emptyWidget } from "../lib/widgetDraft";
 import { validateWidget } from "../lib/validateWidget";
 import type { Catalog } from "../lib/types";
@@ -76,13 +77,14 @@ export function BoardsView({ catalog, active }: { catalog: Catalog; active: bool
   // Tras un error (red/500) la pantalla muestra el estado confirmado del servidor más el banner de error existente;
   // el editor de widget sigue abierto con su borrador (solo se cierra si el guardado tuvo éxito). WBU-05 exige
   // conservar el borrador únicamente ante 409, y ese caso lo maneja el banner de conflicto del saver.
+  // BAJO-10: ante not_found (otra persona borró el tablero) se suelta el tablero muerto del saver y se cierra el editor.
   const handleResult = async (r: SaveResult): Promise<boolean> => {
-    if (r.status === "error") {
-      if (r.code === "not_found") await loadList();
-      setErr(r.message);
-    }
-    if (r.status === "ok") setErr(null);
-    return r.status === "ok";
+    const o = decideSaveOutcome(r);
+    if (o.clearBoard) setBoard(null);
+    if (o.closeEditor) setEditing(null);
+    if (o.reloadList) await loadList();
+    if (o.message !== undefined) setErr(o.message);
+    return o.ok;
   };
 
   const runOne = async (w: WidgetConfig) => {

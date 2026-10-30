@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BoardsView } from "../components/BoardsView";
 import { WidgetBody } from "../components/WidgetBody";
 import { api } from "../lib/api";
-import { readSub, writeSub, type Sub } from "../lib/dataSub";
+import { readSub, subPanelHidden, writeSub, type Sub } from "../lib/dataSub";
 import { humanizeKey } from "../lib/format";
 import type { Catalog, ToolResult } from "../lib/types";
 import { toView } from "../lib/widgetViews";
@@ -99,7 +99,8 @@ export function DataView({ catalog, active = true }: { catalog: Catalog; active?
         <button role="tab" aria-selected={sub === "widgets"} onClick={() => changeSub("widgets")}>Widgets fijos</button>
         <button role="tab" aria-selected={sub === "boards"} onClick={() => changeSub("boards")}>Mis tableros</button>
       </div>
-      {sub === "widgets" ? (
+      <div hidden={subPanelHidden(sub, "widgets")}>
+        {sub === "widgets" && (
         <>
           <div className="filters">
             <label className="muted" htmlFor="range" style={{ alignSelf: "center" }}>
@@ -117,9 +118,12 @@ export function DataView({ catalog, active = true }: { catalog: Catalog; active?
             ))}
           </div>
         </>
-      ) : (
+        )}
+      </div>
+      {/* BoardsView queda montado (oculto) al ir a "Widgets fijos": así no se pierde el borrador abierto (BAJO-04). */}
+      <div hidden={subPanelHidden(sub, "boards")}>
         <BoardsView catalog={catalog} active={active && sub === "boards"} />
-      )}
+      </div>
     </>
   );
 }
