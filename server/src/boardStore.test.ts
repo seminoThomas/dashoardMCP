@@ -54,13 +54,25 @@ test("not_found y remove", async () => {
   assert.equal(await store.get(b.id), null);
 });
 
-test("ids de widget: se asignan los faltantes y se conservan los presentes", async () => {
+test("ids de widget: create los asigna siempre el servidor y descarta los del cliente (BRD-01)", async () => {
   const store = createMemoryBoardStore();
   const b = await store.create(boardInput({ widgets: [widgetIn(), widgetIn(), widgetIn({ id: "w_0000000f" })] }));
-  assert.match(b.widgets[0].id, /^w_[0-9a-f]{8}$/);
-  assert.match(b.widgets[1].id, /^w_[0-9a-f]{8}$/);
-  assert.notEqual(b.widgets[0].id, b.widgets[1].id);
-  assert.equal(b.widgets[2].id, "w_0000000f");
+  for (const w of b.widgets) assert.match(w.id, /^w_[0-9a-f]{8}$/);
+  assert.equal(new Set(b.widgets.map((w) => w.id)).size, 3);
+  assert.notEqual(b.widgets[2].id, "w_0000000f");
+});
+
+test("ids de widget: update asigna los faltantes y conserva los presentes", async () => {
+  const store = createMemoryBoardStore();
+  const b = await store.create(boardInput({ widgets: [widgetIn()] }));
+  const keep = b.widgets[0].id;
+  const r = await store.update(b.id, boardInput({ widgets: [widgetIn({ id: keep }), widgetIn()] }), 1);
+  assert.equal(r.status, "ok");
+  if (r.status === "ok") {
+    assert.equal(r.board.widgets[0].id, keep);
+    assert.match(r.board.widgets[1].id, /^w_[0-9a-f]{8}$/);
+    assert.notEqual(r.board.widgets[1].id, keep);
+  }
 });
 
 test("límite de 100 tableros", async () => {
@@ -283,6 +295,90 @@ test("reintentos: EIO se intenta una sola vez", async () => {
     assert.equal(calls, 1);
     assert.deepEqual(sleeps, []);
   } finally { await cleanup(dir); }
+});
+
+test("fsync del temporal antes del rename (BAJO-05)", async () => {
+  const dir = await tmp();
+  try {
+    const calls: string[] = [];
+    const store = await openFileBoardStore({
+      dir, log: () => undefined,
+      fs: {
+        fsync: async (p) => { calls.push(`fsync:${p.includes(".tmp-") ? "tmp" : "otro"}`); },
+        rename: async (a, b) => { calls.push("rename"); await realRename(a, b); },
+      },
+    });
+    await store.create(boardInput({ name: "A" }));
+    assert.deepEqual(calls, ["fsync:tmp", "rename"]);
+  } finally { await cleanup(dir); }
+});
+
+test("si fsync falla, no se renombra, se limpia el tmp y el estado no avanza", async () => {
+  const dir = await tmp();
+  try {
+    let renamed = false;
+    const store = await openFileBoardStore({
+      dir, log: () => undefined,
+      fs: { fsync: async () => { throw errno("EIO"); }, rename: async (a, b) => { renamed = true; await realRename(a, b); } },
+    });
+    await assert.rejects(() => store.create(boardInput({ name: "A" })));
+    assert.equal(renamed, false);
+    assert.deepEqual(await store.list(), []);
+    assert.ok(!(await readdir(dir)).some((f) => f.includes(".tmp-")));
+  } finally { await cleanup(dir); }
+});
+
+test("lectura inicial: reintenta ante EBUSY y luego carga (BAJO-06)", async () => {
+  const dir = await tmp();
+  try {
+    await writeFile(join(dir, "boards.json"), JSON.stringify(prevFile), "utf8");
+    const sleeps: number[] = [];
+    let reads = 0;
+    const store = await openFileBoardStore({
+      dir, log: () => undefined, sleep: async (ms) => { sleeps.push(ms); },
+      fs: { readFile: async (p, e) => { reads++; if (reads <= 2) throw errno("EBUSY"); return readFile(p, e); } },
+    });
+    assert.deepEqual((await store.list()).map((b) => b.name), ["Prev"]);
+    assert.equal(reads, 3);
+    assert.deepEqual(sleeps, [20, 40]);
+  } finally { await cleanup(dir); }
+});
+
+test("lectura inicial: EPERM persistente rechaza y ENOENT no reintenta", async () => {
+  const dir = await tmp();
+  try {
+    const sleeps: number[] = [];
+    await assert.rejects(() => openFileBoardStore({ dir, log: () => undefined, sleep: async (ms) => { sleeps.push(ms); }, fs: { readFile: async () => { throw errno("EPERM"); } } }));
+    assert.deepEqual(sleeps, [20, 40, 80, 160]);
+    const sleeps2: number[] = [];
+    const store = await openFileBoardStore({ dir, log: () => undefined, sleep: async (ms) => { sleeps2.push(ms); } });
+    assert.deepEqual(await store.list(), []);
+    assert.deepEqual(sleeps2, []);
+  } finally { await cleanup(dir); }
+});
+
+test("al arrancar se borran los *.tmp-* huérfanos de otros procesos y nada más (BAJO-06)", async () => {
+  const dir = await tmp();
+  try {
+    const own = `boards.json.tmp-${process.pid}-aaaaaaaa`;
+    const names = ["boards.json.tmp-99999999-deadbeef", "boards.json.tmp-1-00000000", own, "boards.json", "boards.json.bak", "boards.corrupt-1.json", "otro.txt"];
+    for (const n of names) await writeFile(join(dir, n), n === "boards.json" ? JSON.stringify(prevFile) : "x", "utf8");
+    await openFileBoardStore({ dir, log: () => undefined });
+    assert.deepEqual((await readdir(dir)).sort(), [own, "boards.json", "boards.json.bak", "boards.corrupt-1.json", "otro.txt"].sort());
+  } finally { await cleanup(dir); }
+});
+
+test("la limpieza de huérfanos tolera dir ausente y errores de rm", async () => {
+  const base = await tmp();
+  try {
+    await openFileBoardStore({ dir: join(base, "no", "existe"), log: () => undefined });
+    const dir = await tmp();
+    try {
+      await writeFile(join(dir, "boards.json.tmp-99999999-deadbeef"), "x", "utf8");
+      const store = await openFileBoardStore({ dir, log: () => undefined, fs: { rm: async () => { throw errno("EPERM"); } } });
+      assert.deepEqual(await store.list(), []);
+    } finally { await cleanup(dir); }
+  } finally { await cleanup(base); }
 });
 
 test("la cola sobrevive a un fallo", async () => {

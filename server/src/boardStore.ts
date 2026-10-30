@@ -49,7 +49,7 @@ export function makeStore(initial: BoardsFile, persist: (next: BoardsFile) => Pr
     create: (input) => mutex.run(async () => {
       if (state.boards.length >= LIMITS.maxBoards) throw new Error("limit:boards");
       const at = new Date(now()).toISOString();
-      const board: Board = { id: newId(), name: input.name, version: 1, createdAt: at, updatedAt: at, widgets: withIds(input.widgets) };
+      const board: Board = { id: newId(), name: input.name, version: 1, createdAt: at, updatedAt: at, widgets: withIds(input.widgets.map(({ id: _clientId, ...rest }) => rest)) };   // BRD-01: en POST los ids los asigna SIEMPRE el servidor
       await commit({ ...state, boards: [...state.boards, board] });
       return structuredClone(board);
     }),
@@ -77,9 +77,12 @@ export type FsOps = {
   copyFile(from: string, to: string): Promise<void>;
   rm(p: string, o?: { force?: boolean }): Promise<void>;
   mkdir(p: string, o: { recursive: true }): Promise<unknown>;
+  fsync(p: string): Promise<void>;
+  readdir(p: string): Promise<string[]>;
 };
 const defaultFs: FsOps = { readFile: (p, e) => fsp.readFile(p, e), writeFile: (p, d, e) => fsp.writeFile(p, d, e), rename: (a, b) => fsp.rename(a, b),
-  copyFile: (a, b) => fsp.copyFile(a, b), rm: (p, o) => fsp.rm(p, o), mkdir: (p, o) => fsp.mkdir(p, o) };
+  copyFile: (a, b) => fsp.copyFile(a, b), rm: (p, o) => fsp.rm(p, o), mkdir: (p, o) => fsp.mkdir(p, o),
+  fsync: async (p) => { const h = await fsp.open(p, "r+"); try { await h.sync(); } finally { await h.close(); } }, readdir: (p) => fsp.readdir(p) };
 const RETRY_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
 export async function withRetry<T>(fn: () => Promise<T>, sleep: (ms: number) => Promise<void>, attempts = 5, baseMs = 20): Promise<T> {
   for (let i = 0; ; i++) {
@@ -93,6 +96,16 @@ export async function withRetry<T>(fn: () => Promise<T>, sleep: (ms: number) => 
 }
 export type FileStoreOpts = { dir: string; now?: () => number; fs?: Partial<FsOps>; sleep?: (ms: number) => Promise<void>; log?: (msg: string) => void };
 
+/** Borra los boards.json.tmp-* de procesos que murieron a mitad de una escritura (los del pid actual no se tocan). Best-effort. */
+async function removeOrphanTemps(fs: FsOps, dir: string): Promise<void> {
+  let names: string[];
+  try { names = await fs.readdir(dir); } catch { return; }
+  const own = `boards.json.tmp-${process.pid}-`;
+  for (const n of names) {
+    if (n.startsWith("boards.json.tmp-") && !n.startsWith(own)) await fs.rm(join(dir, n), { force: true }).catch(() => undefined);
+  }
+}
+
 export async function openFileBoardStore(opts: FileStoreOpts): Promise<BoardStore> {
   const fs: FsOps = { ...defaultFs, ...opts.fs };
   const now = opts.now ?? Date.now;
@@ -101,8 +114,9 @@ export async function openFileBoardStore(opts: FileStoreOpts): Promise<BoardStor
   const target = join(opts.dir, "boards.json");
   let initial: BoardsFile = { schemaVersion: 1, boards: [] };
   let raw: string | null = null;
-  try { raw = await fs.readFile(target, "utf8"); }
+  try { raw = await withRetry(() => fs.readFile(target, "utf8"), sleep); }
   catch (err) { if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err; }
+  await removeOrphanTemps(fs, opts.dir);
   if (raw !== null) {
     let valid = false;
     try { const p = boardsFileSchema.safeParse(JSON.parse(raw)); if (p.success) { initial = p.data; valid = true; } } catch { /* JSON inválido */ }
@@ -118,6 +132,7 @@ export async function openFileBoardStore(opts: FileStoreOpts): Promise<BoardStor
     const tmp = `${target}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
     try {
       await fs.writeFile(tmp, text, "utf8");
+      await fs.fsync(tmp);                           // a disco ANTES del rename: un corte no deja boards.json truncado
       await withRetry(() => fs.copyFile(target, `${target}.bak`).catch((e: NodeJS.ErrnoException) => { if (e.code !== "ENOENT") throw e; }), sleep);
       await withRetry(() => fs.rename(tmp, target), sleep);
     } catch (err) {
