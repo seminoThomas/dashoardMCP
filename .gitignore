@@ -4,6 +4,9 @@ dist
 *.log
 .superpowers/
 data/
+.atl/
+.claude/
+docs/jira/
 e2e/test-results/
 playwright-report/
 test-results/
