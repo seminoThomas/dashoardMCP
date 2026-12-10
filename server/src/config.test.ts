@@ -43,3 +43,8 @@ test("un puerto inválido cae al default", () => {
   assert.equal(loadConfig({ ...base, DASHBOARD_PORT: "0" }).port, 8788);
   assert.equal(loadConfig({ ...base, DASHBOARD_PORT: "9000" }).port, 9000);
 });
+
+test("dataDir por defecto y con trim", () => {
+  assert.equal(loadConfig(base).dataDir, "./data");
+  assert.equal(loadConfig({ ...base, DASHBOARD_DATA_DIR: "  /var/lib/dash  " }).dataDir, "/var/lib/dash");
+});

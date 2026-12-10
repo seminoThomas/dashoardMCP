@@ -231,3 +231,32 @@ test("POST /api/approvals/:id redacta el error del gateway en la respuesta execu
   assert.match(text, /executed/);
   assertRedacted(text);
 });
+
+test("GET /api/tools con MCP viejo (sin outputSchema) no expone la clave", async () => {
+  const { app } = setup({
+    gateway: {
+      async listTools() {
+        return [{ name: "obs__metrics_funnel", domain: "obs", description: "d", inputSchema: { type: "object", properties: {} }, readOnly: true, async: false }];
+      },
+    },
+  });
+  const res = await app.request("/api/tools", { headers: auth });
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { tools: Record<string, unknown>[] };
+  assert.ok(body.tools.every((t) => !("outputSchema" in t)));
+});
+
+test("GET /api/tools con MCP nuevo conserva las claves x-*", async () => {
+  const outputSchema = { type: "object", properties: { data: { "x-rows": { id: "i", label: "I" } } } };
+  const { app } = setup({
+    gateway: {
+      async listTools() {
+        return [{ name: "obs__metrics_funnel", domain: "obs", description: "d", inputSchema: { type: "object", properties: {} }, outputSchema, readOnly: true, async: false }];
+      },
+    },
+  });
+  const res = await app.request("/api/tools", { headers: auth });
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { tools: { outputSchema?: Record<string, unknown> }[] };
+  assert.deepEqual(body.tools[0].outputSchema, outputSchema);
+});

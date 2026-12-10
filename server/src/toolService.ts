@@ -1,4 +1,4 @@
-import { toPublic, type ApprovalStore, type Args, type PendingApproval, type PublicApproval } from "./approvals.js";
+import { hashArgs, toPublic, type ApprovalStore, type Args, type PendingApproval, type PublicApproval } from "./approvals.js";
 import type { McpGateway } from "./mcpGateway.js";
 import type { ToolInfo, ToolResult } from "./tools.js";
 
@@ -19,7 +19,12 @@ type Deps<C> = {
   approvals: ApprovalStore<C>;
   now?: () => number;
   catalogTtlMs?: number;
+  /** TTL de la caché de lecturas idénticas. 0 la desactiva (el dedupe en vuelo SIGUE activo). Default 30 s. */
+  readCacheTtlMs?: number;
+  readCacheMax?: number;
 };
+
+type ReadEntry = { promise: Promise<ToolResult>; settledAt: number | null };
 
 /**
  * Única puerta hacia las tools: cachea el catálogo, deja pasar las lecturas y convierte
@@ -27,6 +32,7 @@ type Deps<C> = {
  */
 export class ToolService<C = unknown> {
   private cache: CatalogSnapshot | null = null;
+  private reads = new Map<string, ReadEntry>();
 
   constructor(private deps: Deps<C>) {}
 
@@ -60,7 +66,28 @@ export class ToolService<C = unknown> {
     const info = snapshot.tools.find((t) => t.name === name);
     if (!info) return { status: "unknown_tool", error: `Tool desconocida: ${name}` };
     if (snapshot.stale || !info.readOnly) return { status: "approval_required", approval: this.requestApproval(name, args) };
-    return { status: "ok", result: await this.deps.gateway.callTool(name, args) };
+    return { status: "ok", result: await this.cachedRead(name, args) };
+  }
+
+  /** Dedupe en vuelo + TTL corto. Nunca cachea ok:false. Afecta también al chat IA (30 s): aceptado, documentarlo. */
+  private cachedRead(name: string, args: Args): Promise<ToolResult> {
+    const ttl = this.deps.readCacheTtlMs ?? 30_000;
+    const max = this.deps.readCacheMax ?? 200;
+    const key = `${name}:${hashArgs(args)}`;
+    const hit = this.reads.get(key);
+    if (hit) {
+      const fresh = hit.settledAt === null || (ttl > 0 && this.now() - hit.settledAt < ttl);   // en vuelo o dentro del TTL
+      if (fresh) return hit.promise;
+      this.reads.delete(key);
+    }
+    const entry: ReadEntry = { promise: undefined as unknown as Promise<ToolResult>, settledAt: null };
+    entry.promise = this.deps.gateway.callTool(name, args).then(
+      (r) => { if (r.ok && ttl > 0) entry.settledAt = this.now(); else if (this.reads.get(key) === entry) this.reads.delete(key); return r; },
+      (err) => { if (this.reads.get(key) === entry) this.reads.delete(key); throw err; },
+    );
+    this.reads.set(key, entry);
+    while (this.reads.size > max) this.reads.delete(this.reads.keys().next().value as string);
+    return entry.promise;
   }
 
   private scopeOf(approval: PendingApproval<C>): Scope {
@@ -76,7 +103,16 @@ export class ToolService<C = unknown> {
     }
     const claim = this.deps.approvals.claim(id, argsHash);
     if (!claim.ok) return { status: "rejected", reason: claim.reason };
-    const result = await this.deps.gateway.callTool(claim.approval.tool, claim.approval.args);
+    let result: ToolResult;
+    try {
+      result = await this.deps.gateway.callTool(claim.approval.tool, claim.approval.args);
+    } finally {
+      // Una escritura aprobada ya se ejecutó (con ok true o false, o incluso si la llamada falló a mitad de camino):
+      // cualquier lectura cacheada o en vuelo puede estar desactualizada. Se vacía TODO para que las lecturas
+      // posteriores arranquen de cero y no compartan promesas anteriores a la escritura. Los rechazos
+      // (hash_mismatch, expired, etc.) retornan antes y no llegan acá, así que no invalidan nada.
+      this.reads.clear();
+    }
     return { status: "executed", approval: claim.approval, result };
   }
 

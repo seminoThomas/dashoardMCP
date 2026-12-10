@@ -4,6 +4,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createMcpGateway } from "./mcpGateway.js";
+import { contractState, extractRowSets } from "../../web/src/lib/rowSets";
 
 // Raíz del repo del MCP: ANEPSA_MCP_ROOT o la carpeta hermana ../MCP (server/src -> ../../../MCP)
 const root = process.env.ANEPSA_MCP_ROOT ?? fileURLToPath(new URL("../../../MCP/", import.meta.url));
@@ -88,4 +89,51 @@ test("callTool con llave incorrecta no lanza: devuelve ok=false", async () => {
 test("listTools con llave incorrecta lanza", async () => {
   const bad = createMcpGateway({ url: `http://127.0.0.1:${MCP_PORT}/mcp`, key: "incorrecta" });
   await assert.rejects(() => bad.listTools());
+});
+
+test("integración: outputSchema con x-rows visible y callTool ok (TCT-03)", async () => {
+  const tools = await gateway().listTools();
+  const t = tools.find((x) => x.name === "conversations__sessions_active");
+  assert.ok(t?.outputSchema, "conversations__sessions_active sin outputSchema");
+  assert.ok(JSON.stringify(t!.outputSchema).includes('"x-rows"'), "outputSchema sin x-rows");
+  const result = await gateway().callTool("conversations__sessions_active", {});
+  assert.equal(result.ok, true);
+});
+
+type RowSetSpec = { id: string; path: string; kind: string };
+const EXPECTED: Record<string, RowSetSpec[]> = {
+  conversations__sessions_active: [{ id: "items", path: "data.items", kind: "array" }],
+  conversations__intents_distribution: [{ id: "items", path: "data.items", kind: "array" }],
+  crm__pipeline_stats: [{ id: "por_etapa", path: "data.por_etapa", kind: "map" }, { id: "por_moneda", path: "data.deals_por_moneda", kind: "map" }],
+  obs__metrics_funnel: [{ id: "funnel", path: "data", kind: "record" }],
+  handoff__handoffs_response_time: [{ id: "tiempos", path: "data", kind: "record" }],
+  obs__metrics_latency: [{ id: "respuesta_por_mensaje", path: "data.respuesta_por_mensaje", kind: "array" }, { id: "por_ruta", path: "data.clasificacion_a_respuesta_por_ruta", kind: "map" }],
+  obs__metrics_handoff_rate: [
+    { id: "resumen", path: "data", kind: "record" },
+    { id: "por_intencion_inicial", path: "data.por_intencion_inicial", kind: "map" },
+    { id: "por_dia", path: "data.por_dia", kind: "map" },
+    { id: "motivos", path: "data.motivos_de_derivacion", kind: "map" },
+  ],
+  obs__errors_list: [{ id: "por_workflow", path: "data.por_workflow", kind: "map" }, { id: "errores", path: "data.errores", kind: "array" }],
+  obs__ai_runs: [{ id: "por_agente", path: "data.por_agente", kind: "array" }],
+  delivery__deliveries_list: [
+    { id: "por_accion", path: "data.por_accion", kind: "map" },
+    { id: "por_desenlace", path: "data.por_desenlace", kind: "map" },
+    { id: "entregas", path: "data.entregas", kind: "array" },
+  ],
+};
+
+test("L3-26: los row sets del MCP real coinciden con la spec", async () => {
+  const tools = await gateway().listTools();
+  const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
+  for (const [name, expected] of Object.entries(EXPECTED)) {
+    const t = tools.find((x) => x.name === name);
+    assert.ok(t, `falta ${name}`);
+    assert.deepEqual(contractState(t!), { buildable: true }, name);
+    const got = extractRowSets(t!.outputSchema).map((r) => ({ id: r.id, path: r.path, kind: r.kind })).sort(byId);
+    assert.deepEqual(got, [...expected].sort(byId), name);
+  }
+  const opaque = tools.find((x) => x.name === "plates__plates_catalog");
+  assert.ok(opaque);
+  assert.deepEqual(contractState(opaque!), { buildable: false, reason: "opaque", message: "Sin contrato de datos todavía" });
 });

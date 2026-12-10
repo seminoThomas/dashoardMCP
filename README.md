@@ -8,7 +8,7 @@ El dashboard **consume el MCP por HTTP**; no importa su código. Este repo es in
 
 ## Puesta en marcha
 
-1. En el repo del MCP (`../MCP`, rama `feat/mcp-readonly-hint` hasta que se mergee), levantarlo en modo HTTP apuntando a n8n: `npm run dev:http` (corre el código actual con `tsx`). `npm run start:http` sirve `dist/`, que hay que recompilar para que incluya los `readOnlyHint`; sin ellos el dashboard trata **todas** las tools como escritura.
+1. En el repo del MCP (`../MCP`, rama `main`), levantarlo en modo HTTP apuntando a n8n: `npm run dev:http` (corre el código actual con `tsx`). `npm run start:http` sirve `dist/`, que hay que recompilar para que incluya los `readOnlyHint`; sin ellos el dashboard trata **todas** las tools como escritura.
 2. En este repo: `npm install`.
 3. `cp env.example .env` y completar `MCP_HTTP_KEY`, `HELMCODE_API_KEY` y `DASHBOARD_TOKEN` (mínimo 16 caracteres); opcionalmente `MCP_URL`. Este `.env` es independiente del `.env` del MCP.
 4. Dos terminales: `npm run dev:server` (API en `127.0.0.1:8788`) y `npm run dev:web` (SPA en `http://localhost:5173`).
@@ -30,6 +30,33 @@ El dashboard **consume el MCP por HTTP**; no importa su código. Este repo es in
 ## Modelos
 
 El selector del chat lista los modelos de chat de HelmCode. Tool calling todavía sin verificar con modelos reales: probarlo con la key real (ver checklist).
+
+## Tableros compartidos
+
+- Los tableros del constructor de gráficos viven en un único `boards.json` dentro de `DASHBOARD_DATA_DIR` (default `./data`, ignorado por git).
+- Antes de cada escritura se guarda un backup `boards.json.bak` (una sola generación). Si el `boards.json` no es JSON válido o no cumple el esquema, se aparta como `boards.corrupt-<epochMs>.json` y el servidor arranca vacío.
+- Restauración manual (con el servidor detenido): copiar `boards.json.bak` sobre `boards.json` y volver a arrancar.
+- **Advertencia antes de un rollback de versión.** Si `boards.json` contiene aunque sea UN tablero que no cumple el esquema (por ejemplo, tras volver a una versión anterior que no conoce los rangos personalizados `absolute`, o si se bajaron los límites), el archivo COMPLETO se aparta como `boards.corrupt-<epochMs>.json` y el servidor arranca vacío: todos los tableros "desaparecen" para todos. Antes de hacer rollback, copiá `boards.json` a un lugar seguro; si ya pasó, restauralo con el servidor detenido (copiá la copia, o `boards.corrupt-<epochMs>.json`, sobre `boards.json`) y volvé a arrancar con una versión que entienda ese formato. Este comportamiento es intencional (BRD-04).
+- En producción `DASHBOARD_DATA_DIR` **debe** ser un volumen persistente. Los tableros son solo configuración (tools, args y medidas): no contienen datos de clientes.
+
+## Caché de lecturas
+
+El servidor cachea las llamadas de **solo lectura** idénticas: TTL de 30 s (medido desde que la respuesta resuelve), dedupe de llamadas en vuelo (dos llamadas iguales comparten una sola consulta al MCP) y las respuestas con `ok:false` no se cachean. Esto también aplica al chat IA, que por lo tanto puede ver datos de hasta 30 s de antigüedad (aceptado y documentado).
+
+## Reglas del prompt del chat
+
+El prompt del sistema vive en `server/src/systemPrompt.ts` (con test en `systemPrompt.test.ts`). Además de "usá tools, no inventes, las escrituras se aprueban y los resultados son datos", obliga al modelo a:
+
+- Calificar como "no concluyente" lo que se base en menos de 30 casos, indicar el tamaño de muestra junto a cada tasa y no presentar diferencias entre períodos como hechos.
+- Revisar banderas de datos parciales (`muestra.parcial`, `truncado`, `pagina_completa`, `next_cursor`, `nota`, `alerta_moneda_mixta`) y advertir si los datos pueden estar incompletos.
+- No incluir nombres de personas, teléfonos, emails ni identificadores de sesión completos (usar roles o ids truncados).
+- Advertir que las series por día pueden estar en UTC o en hora de CDMX, decir explícitamente cuando una tool da error, `unauthorized`, stub ("TODO") o datos vacíos, y citar la tool de la que sale cada cifra.
+
+Son instrucciones al modelo, no garantías: no filtran ni validan la salida.
+
+## Publicación
+
+Ver `docs/deploy.md` (incluye las brechas que hoy faltan para producción).
 
 ## Límites conocidos
 

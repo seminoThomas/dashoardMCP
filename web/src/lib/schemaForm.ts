@@ -28,6 +28,24 @@ export function fieldsFromSchema(schema: JsonSchema | undefined): Field[] {
   });
 }
 
+/** Convierte el texto (ya recortado y no vacío) de un campo no booleano a su valor tipado. */
+export function coerceText(f: Field, text: string): { ok: true; value: unknown } | { ok: false; error: string } {
+  if (f.kind === "number" || f.kind === "integer") {
+    const n = Number(text);
+    if (Number.isNaN(n)) return { ok: false, error: "Número inválido" };
+    if (f.kind === "integer" && !Number.isInteger(n)) return { ok: false, error: "Debe ser un entero" };
+    return { ok: true, value: n };
+  }
+  if (f.kind === "json") {
+    try {
+      return { ok: true, value: JSON.parse(text) };
+    } catch {
+      return { ok: false, error: "JSON inválido" };
+    }
+  }
+  return { ok: true, value: text };
+}
+
 export function buildArgs(
   fields: Field[],
   values: FormValues,
@@ -49,20 +67,9 @@ export function buildArgs(
       continue;
     }
 
-    if (f.kind === "number" || f.kind === "integer") {
-      const n = Number(text);
-      if (Number.isNaN(n)) errors[f.name] = "Número inválido";
-      else if (f.kind === "integer" && !Number.isInteger(n)) errors[f.name] = "Debe ser un entero";
-      else args[f.name] = n;
-    } else if (f.kind === "json") {
-      try {
-        args[f.name] = JSON.parse(text);
-      } catch {
-        errors[f.name] = "JSON inválido";
-      }
-    } else {
-      args[f.name] = text;
-    }
+    const c = coerceText(f, text);
+    if (c.ok) args[f.name] = c.value;
+    else errors[f.name] = c.error;
   }
   return { args, errors };
 }

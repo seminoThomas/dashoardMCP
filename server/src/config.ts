@@ -7,6 +7,7 @@ export type DashboardConfig = {
   host: string;
   port: number;
   defaultModel: string;
+  dataDir: string;
 };
 
 type Env = Record<string, string | undefined>;
@@ -37,5 +38,6 @@ export function loadConfig(env: Env): DashboardConfig {
     host: env.DASHBOARD_HOST?.trim() || "127.0.0.1",
     port: parsePort(env.DASHBOARD_PORT),
     defaultModel: env.DASHBOARD_DEFAULT_MODEL?.trim() || "qwen3.6",
+    dataDir: env.DASHBOARD_DATA_DIR?.trim() || "./data",
   };
 }

@@ -43,6 +43,7 @@ const ENUMS: Record<string, string> = {
   FAQ_RESUELTA: "FAQ resuelta",
   SLA_OK: "En tiempo",
   SLA_WARNING: "En riesgo",
+  SLA_BREACHED: "Vencido",
 };
 
 /** "SERVICIO" → "Servicio", "FUERA_DE_TEMA" → "Fuera de tema"; siglas cortas ("FAQ") quedan igual. */

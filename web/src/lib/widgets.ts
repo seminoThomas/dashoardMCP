@@ -23,6 +23,14 @@ export function lastDays(days: number, now: Date = new Date()): DateRange {
   return { from: new Date(now.getTime() - days * 86_400_000).toISOString(), to: now.toISOString() };
 }
 
+/** Rango relativo con `to` = próxima frontera de hora UTC ≥ now: misma clave de caché durante toda la hora. */
+export function roundedRange(days: number, now: Date = new Date()): DateRange {
+  const to = new Date(now.getTime());
+  to.setUTCMinutes(0, 0, 0);
+  if (to.getTime() < now.getTime()) to.setUTCHours(to.getUTCHours() + 1);
+  return { from: new Date(to.getTime() - days * 86_400_000).toISOString(), to: to.toISOString() };
+}
+
 type SchemaLike = { properties?: Record<string, unknown> } | undefined;
 
 /** Arma los args de un widget: rango de fechas solo si el schema de la tool lo declara. */
