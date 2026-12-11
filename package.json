@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "description": "Dashboard del Anepsa MCP: catálogo, datos en vivo y chat con IA (HelmCode).",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev:server": "tsx watch server/src/index.ts",
     "dev:web": "vite web",

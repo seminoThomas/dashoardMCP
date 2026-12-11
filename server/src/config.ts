@@ -23,7 +23,7 @@ function parsePort(raw: string | undefined): number {
 export function loadConfig(env: Env): DashboardConfig {
   const missing = REQUIRED.filter((name) => !env[name]?.trim());
   if (missing.length > 0) {
-    throw new Error(`Faltan variables de entorno: ${missing.join(", ")}. Ver env.example.`);
+    throw new Error(`Faltan variables de entorno: ${missing.join(", ")}. Ver .env.example.`);
   }
   const dashboardToken = env.DASHBOARD_TOKEN!.trim();
   if (dashboardToken.length < MIN_TOKEN_LENGTH) {

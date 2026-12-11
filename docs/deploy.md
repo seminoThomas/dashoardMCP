@@ -1,6 +1,6 @@
 # Publicar el dashboard para el equipo
 
-Guía basada en lo que el código hace hoy (`server/src/index.ts`, `app.ts`, `config.ts`, `web/vite.config.ts`, `package.json`, `env.example`). Lo que no se pudo comprobar está marcado como **SIN VERIFICAR**. Antes de seguir, leé la sección [Brechas detectadas](#brechas-detectadas): hoy el repo **no trae** un camino de producción completo.
+Guía basada en lo que el código hace hoy (`server/src/index.ts`, `app.ts`, `config.ts`, `web/vite.config.ts`, `package.json`, `.env.example`). Lo que no se pudo comprobar está marcado como **SIN VERIFICAR**. Antes de seguir, leé la sección [Brechas detectadas](#brechas-detectadas): hoy el repo **no trae** un camino de producción completo.
 
 ## Qué es lo que se publica
 
@@ -29,7 +29,7 @@ Por convención de Vite eso dejaría la salida en `web/dist/` (`.gitignore` igno
 
 ## Variables de entorno
 
-El servidor carga `.env` desde el directorio de trabajo (`import "dotenv/config"`). Ese `.env` es independiente del `.env` del MCP. Referencia: `env.example`.
+El servidor carga `.env` desde el directorio de trabajo (`import "dotenv/config"`). Ese `.env` es independiente del `.env` del MCP. Referencia: `.env.example`.
 
 | Variable | Requerida | Default | Notas |
 |---|---|---|---|
@@ -53,7 +53,7 @@ Por defecto el servidor escucha en `127.0.0.1:8788`: **no es alcanzable desde la
 
 ## Token de acceso
 
-Mínimo 16 caracteres. Para generarlo (comando de `env.example`):
+Mínimo 16 caracteres. Para generarlo (comando de `.env.example`):
 
 ```bash
 node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"
